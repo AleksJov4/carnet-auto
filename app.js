@@ -1,6 +1,6 @@
 // Affichage des écrans principaux et relevés de kilométrage.
 
-const VERSION = "Étape 4";
+const VERSION = "Étape 5";
 const ecran = document.getElementById("ecran");
 const fenetre = document.getElementById("fenetre-km");
 const champKm = document.getElementById("km");
@@ -67,6 +67,8 @@ function choisirEcran() {
   if (action === "modifier") return ecranSaisieIntervention(voiture, id);
   if (action === "voir") return ecranIntervention(voiture, id);
   if (action === "prenoms" && voiture.partagee) return ecranPrenoms(voiture);
+  if (action === "echeance") return ecranSaisieEcheance(voiture, id);
+  if (action === "fait") return ecranFait(voiture, id);
   if (action === "recap" && voiture.partagee) return ecranRecap(voiture);
   if (action === "rembourser" && voiture.partagee) return ecranRemboursement(voiture);
   return ecranVoiture(voiture);
@@ -105,7 +107,8 @@ async function ecranAccueil() {
         el("span", { className: "nom" }, voiture.nom),
         el("span", { className: "note" }, voiture.note),
         el("span", { className: "km" }, dernier ? afficherKm(dernier.km) : "Aucun relevé"),
-        el("span", { className: "note" }, dernier ? "Au " + afficherDate(dernier.date) : "")
+        el("span", { className: "note" }, dernier ? "Au " + afficherDate(dernier.date) : ""),
+        await alerteEcheances(voiture.id) ?? ""
       )
     );
   }
@@ -156,6 +159,7 @@ async function ecranVoiture(voiture) {
         el("span", {}, "Prénoms"),
         el("span", { className: "note" }, `${prenoms.moi} et ${prenoms.autre}`)),
     ] : []),
+    ...await blocEcheances(voiture),
     el("h2", {}, "Interventions"),
     el("a", { className: "bouton large", href: `#${voiture.id}/ajouter` }, "Ajouter une intervention"),
     listeInterventions(voiture, interventions, prenoms),

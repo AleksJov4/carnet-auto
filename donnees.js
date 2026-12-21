@@ -13,7 +13,7 @@ const CENTIMES_MAX = 9999999; // 99 999,99 €
 
 // Un « magasin » par type de données. Les photos sont à part pour que
 // l'affichage des listes n'ait pas à les charger.
-const MAGASINS = ["releves", "interventions", "photos", "reglages", "remboursements"];
+const MAGASINS = ["releves", "interventions", "photos", "reglages", "remboursements", "echeances"];
 
 let baseOuverte = null;
 
@@ -21,7 +21,7 @@ function ouvrirBase() {
   if (!baseOuverte) {
     baseOuverte = new Promise((ok, echec) => {
       // À augmenter à chaque nouveau magasin.
-      const demande = indexedDB.open("carnet-entretien", 3);
+      const demande = indexedDB.open("carnet-entretien", 4);
       demande.onupgradeneeded = () => {
         // N'ajoute que ce qui manque : les données existantes restent en place.
         for (const nom of MAGASINS) {
@@ -133,6 +133,19 @@ const ajouterRemboursement = (remboursement) =>
   ecrire((m) => m("remboursements").add({ id: crypto.randomUUID(), ...remboursement }));
 
 const supprimerRemboursement = (id) => ecrire((m) => m("remboursements").delete(id));
+
+// --- Échéances ---
+// { id, voitureId, libelle, date ou null, km ou null,
+//   repeterMois ou null, repeterKm ou null }
+
+const lireEcheances = async (voitureId) =>
+  (await lireTout("echeances")).filter((e) => e.voitureId === voitureId);
+
+const lireEcheance = (id) => operation("readonly", (m) => m("echeances").get(id));
+
+const enregistrerEcheance = (echeance) => ecrire((m) => m("echeances").put(echeance));
+
+const supprimerEcheance = (id) => ecrire((m) => m("echeances").delete(id));
 
 // --- Prénoms (saisis dans l'app, jamais écrits dans le code) ---
 

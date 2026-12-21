@@ -4,10 +4,10 @@ const CLE_EXPORT = "carnet-entretien-dernier-export";
 const CLE_MODIFIE = "carnet-entretien-modifie";
 
 // Format 1 : relevés seuls. Format 2 : + interventions, photos et prénoms.
-// Format 3 : + remboursements.
+// Format 3 : + remboursements. Format 4 : + échéances.
 // À augmenter quand le contenu du fichier change, en gardant la lecture
 // des anciens formats.
-const FORMAT_SAUVEGARDE = 3;
+const FORMAT_SAUVEGARDE = 4;
 
 // --- Création du fichier ---
 
@@ -44,6 +44,7 @@ async function creerFichierSauvegarde() {
     interventions: donnees.interventions,
     reglages: donnees.reglages,
     remboursements: donnees.remboursements,
+    echeances: donnees.echeances,
   });
   const morceaux = [entete.slice(0, -1), ',"photos":['];
   for (const [rang, photo] of donnees.photos.entries()) {
@@ -89,6 +90,15 @@ const remboursementValide = (r) =>
   dateValide(r.date) && Number.isInteger(r.centimes) && r.centimes > 0 &&
   r.centimes <= CENTIMES_MAX && ["moi", "autre"].includes(r.de);
 
+const echeanceValide = (e) =>
+  estObjet(e) && idValide(e.id) && VOITURES.some((v) => v.id === e.voitureId) &&
+  typeof e.libelle === "string" && e.libelle !== "" &&
+  (e.date === null || dateValide(e.date)) && (e.km === null || kmValide(e.km)) &&
+  (e.date !== null || e.km !== null) &&
+  (e.repeterMois === null || (e.date !== null && Number.isInteger(e.repeterMois) &&
+    e.repeterMois >= 1 && e.repeterMois <= MOIS_MAX)) &&
+  (e.repeterKm === null || (e.km !== null && kmValide(e.repeterKm) && e.repeterKm > 0));
+
 const reglageValide = (r) =>
   estObjet(r) && r.id === "prenoms" && typeof r.moi === "string" && typeof r.autre === "string";
 
@@ -123,25 +133,27 @@ function lireSauvegarde(texte) {
   if (!Number.isInteger(brut.format) || brut.format < 1 || isNaN(new Date(brut.exporteLe))) throw incorrecte;
   if (brut.format === 1) Object.assign(brut, { interventions: [], photos: [], reglages: [] });
   if (brut.format < 3) brut.remboursements = [];
+  if (brut.format < 4) brut.echeances = [];
 
-  const { exporteLe, releves, interventions, reglages, remboursements } = brut;
-  if (![releves, interventions, reglages, remboursements, brut.photos].every(Array.isArray)) throw incorrecte;
+  const { exporteLe, releves, interventions, reglages, remboursements, echeances } = brut;
+  if (![releves, interventions, reglages, remboursements, echeances, brut.photos].every(Array.isArray)) throw incorrecte;
   const photos = brut.photos.map(lirePhotoSauvegardee);
   if (
     !releves.every(releveValide) || !interventions.every(interventionValide) ||
-    !reglages.every(reglageValide) || !remboursements.every(remboursementValide) || photos.includes(null)
+    !reglages.every(reglageValide) || !remboursements.every(remboursementValide) ||
+    !echeances.every(echeanceValide) || photos.includes(null)
   ) throw incorrecte;
 
   // Chaque photo appartient à une seule intervention, et aucune ne manque.
   const attendues = interventions.flatMap((i) => i.photos);
   const presentes = new Set(photos.map((p) => p.id));
   if (
-    ![releves, interventions, reglages, remboursements, photos].every((l) => sansDoublon(l.map((x) => x.id))) ||
+    ![releves, interventions, reglages, remboursements, echeances, photos].every((l) => sansDoublon(l.map((x) => x.id))) ||
     !sansDoublon(attendues) || attendues.length !== photos.length ||
     !attendues.every((id) => presentes.has(id))
   ) throw incorrecte;
 
-  return { exporteLe, releves, interventions, photos, reglages, remboursements };
+  return { exporteLe, releves, interventions, photos, reglages, remboursements, echeances };
 }
 
 // Remplace tout en une seule opération : si elle échoue, rien ne change.
@@ -168,7 +180,8 @@ function texteDernierExport() {
 const compter = (n, mot) => `${n} ${mot}${n > 1 ? "s" : ""}`;
 const resumer = (d) =>
   [compter(d.releves.length, "relevé"), compter(d.interventions.length, "intervention"),
-    compter(d.remboursements.length, "remboursement"), compter(d.photos.length, "photo")].join(", ");
+    compter(d.remboursements.length, "remboursement"), compter(d.echeances.length, "échéance"),
+    compter(d.photos.length, "photo")].join(", ");
 
 async function ecranSauvegarde() {
   // Le fichier est préparé d'avance : l'iPhone n'ouvre la feuille de partage
