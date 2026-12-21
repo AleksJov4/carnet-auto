@@ -13,15 +13,15 @@ const CENTIMES_MAX = 9999999; // 99 999,99 €
 
 // Un « magasin » par type de données. Les photos sont à part pour que
 // l'affichage des listes n'ait pas à les charger.
-const MAGASINS = ["releves", "interventions", "photos", "reglages"];
+const MAGASINS = ["releves", "interventions", "photos", "reglages", "remboursements"];
 
 let baseOuverte = null;
 
 function ouvrirBase() {
   if (!baseOuverte) {
     baseOuverte = new Promise((ok, echec) => {
-      // Version 1 : relevés seuls (étapes 1 et 2). Version 2 : le reste.
-      const demande = indexedDB.open("carnet-entretien", 2);
+      // À augmenter à chaque nouveau magasin.
+      const demande = indexedDB.open("carnet-entretien", 3);
       demande.onupgradeneeded = () => {
         // N'ajoute que ce qui manque : les données existantes restent en place.
         for (const nom of MAGASINS) {
@@ -91,7 +91,9 @@ async function lireKilometrages(voitureId) {
 
 // --- Interventions ---
 // { id, voitureId, date, km ou null, categorie, libelle, centimes,
-//   payeur: "moi" ou "autre", photos: [identifiants] }
+//   payeur: "moi", "autre" ou "deux", photos: [identifiants] }
+// Si payeur vaut "deux", centimesMoi contient ce que j'ai payé ; l'autre a payé
+// le reste.
 // Les montants sont en centimes entiers pour éviter les erreurs d'arrondi.
 
 async function lireInterventions(voitureId) {
@@ -120,11 +122,27 @@ function supprimerIntervention(intervention) {
   });
 }
 
+// --- Remboursements entre copropriétaires ---
+// { id, voitureId, date, centimes, de: "moi" ou "autre" }
+
+async function lireRemboursements(voitureId) {
+  return (await lireTout("remboursements")).filter((r) => r.voitureId === voitureId).sort(parDate);
+}
+
+const ajouterRemboursement = (remboursement) =>
+  ecrire((m) => m("remboursements").add({ id: crypto.randomUUID(), ...remboursement }));
+
+const supprimerRemboursement = (id) => ecrire((m) => m("remboursements").delete(id));
+
 // --- Prénoms (saisis dans l'app, jamais écrits dans le code) ---
 
 async function lirePrenoms() {
   const p = await operation("readonly", (m) => m("reglages").get("prenoms"));
-  return { moi: p?.moi || "Moi", autre: p?.autre || "L'autre propriétaire" };
+  return {
+    moi: p?.moi || "Moi",
+    autre: p?.autre || "L'autre propriétaire",
+    complets: Boolean(p?.moi && p?.autre),
+  };
 }
 
 const enregistrerPrenoms = (moi, autre) =>

@@ -156,3 +156,20 @@ select {
   background-size: 6px 6px;
   background-repeat: no-repeat;
 }
+.solde { font-size: 22px; font-weight: 600; margin-top: 4px; }
+.bloc { display: block; margin-bottom: 14px; color: inherit; }
+.recap {
+  margin: 0 0 16px;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--trait);
+  border-radius: 14px;
+  font: inherit;
+  font-size: 15px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.liste + .ligne { margin-top: 12px; }
+[hidden] { display: none !important; }

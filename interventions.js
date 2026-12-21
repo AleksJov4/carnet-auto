@@ -1,6 +1,8 @@
 // Interventions : liste, détail, saisie et photos de factures.
 
-const COTE_PHOTO_MAX = 1800; // pixels : une facture A4 reste lisible
+// Compromis entre la lisibilité des petites lignes et le poids des sauvegardes.
+const COTE_PHOTO_MAX = 3200; // pixels
+const QUALITE_PHOTO = 0.85;
 
 const afficherMontant = (centimes) =>
   (centimes / 100).toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
@@ -11,6 +13,18 @@ function lireMontant(texte) {
   if (!/^\d+(\.\d{1,2})?$/.test(t)) return null;
   const centimes = Math.round(Number(t) * 100);
   return centimes <= CENTIMES_MAX ? centimes : null;
+}
+
+// Ce que chacun a avancé, en centimes.
+function montantsPayes(i) {
+  const moi = i.payeur === "deux" ? i.centimesMoi : i.payeur === "moi" ? i.centimes : 0;
+  return { moi, autre: i.centimes - moi };
+}
+
+function textePayeur(i, prenoms) {
+  if (i.payeur !== "deux") return prenoms[i.payeur];
+  const paye = montantsPayes(i);
+  return `${prenoms.moi} (${afficherMontant(paye.moi)}) et ${prenoms.autre} (${afficherMontant(paye.autre)})`;
 }
 
 const titreIntervention = (i) => i.libelle || i.categorie;
@@ -29,10 +43,11 @@ async function compresserPhoto(fichier) {
     toile.width = Math.max(1, Math.round(image.naturalWidth * echelle));
     toile.height = Math.max(1, Math.round(image.naturalHeight * echelle));
     const dessin = toile.getContext("2d");
+    dessin.imageSmoothingQuality = "high";
     dessin.fillStyle = "#fff";
     dessin.fillRect(0, 0, toile.width, toile.height);
     dessin.drawImage(image, 0, 0, toile.width, toile.height);
-    const jpeg = await new Promise((ok) => toile.toBlob(ok, "image/jpeg", 0.75));
+    const jpeg = await new Promise((ok) => toile.toBlob(ok, "image/jpeg", QUALITE_PHOTO));
     if (!jpeg) throw new Error("Compression impossible");
     return { id: crypto.randomUUID(), octets: await jpeg.arrayBuffer() };
   } finally {
@@ -54,7 +69,7 @@ function listeInterventions(voiture, interventions, prenoms) {
   return el("ul", { className: "liste" }, ...interventions.map((i) => {
     const details = [afficherDate(i.date)];
     if (i.km !== null) details.push(afficherKm(i.km));
-    if (voiture.partagee) details.push("payé par " + prenoms[i.payeur]);
+    if (voiture.partagee) details.push("payé par " + textePayeur(i, prenoms));
     if (i.photos.length) details.push(compter(i.photos.length, "photo"));
     return el("li", {},
       el("a", { className: "intervention", href: `#${voiture.id}/voir/${i.id}` },
@@ -77,7 +92,7 @@ async function ecranIntervention(voiture, id) {
     ["Kilométrage", i.km === null ? "Non renseigné" : afficherKm(i.km)],
     ["Catégorie", i.categorie],
   ];
-  if (voiture.partagee) lignes.push(["Payé par", prenoms[i.payeur]]);
+  if (voiture.partagee) lignes.push(["Payé par", textePayeur(i, prenoms)]);
 
   const supprimer = el("button", { type: "button", className: "large secondaire danger" }, "Supprimer");
   supprimer.onclick = async () => {
@@ -136,8 +151,30 @@ async function ecranSaisieIntervention(voiture, id) {
   }
 
   // Aucun payeur choisi d'avance : une erreur ici fausserait le solde.
-  const payeurs = ["moi", "autre"].map((p) =>
+  const payeurs = ["moi", "autre", "deux"].map((p) =>
     el("input", { type: "radio", name: "payeur", value: p, checked: ancienne?.payeur === p }));
+  const payeurChoisi = () => payeurs.find((p) => p.checked)?.value;
+
+  // Facture payée à deux : on saisit ma part, celle de l'autre s'en déduit.
+  const maPart = el("input", { inputMode: "decimal", autocomplete: "off", placeholder: "ex. 300" });
+  if (ancienne?.payeur === "deux") {
+    maPart.value = (ancienne.centimesMoi / 100).toFixed(2).replace(".", ",");
+  }
+  const resteAutre = el("p", { className: "note" });
+  resteAutre.setAttribute("role", "status");
+  const blocDeux = el("div", {}, champ(`Montant payé par ${prenoms.moi}`, maPart), resteAutre);
+
+  const partValide = (part, total) => part !== null && total !== null && part > 0 && part < total;
+  function afficherParts() {
+    blocDeux.hidden = payeurChoisi() !== "deux";
+    const total = lireMontant(montant.value);
+    const part = lireMontant(maPart.value);
+    resteAutre.textContent = partValide(part, total)
+      ? `${prenoms.autre} a payé le reste : ${afficherMontant(total - part)}.`
+      : `Le reste sera compté comme payé par ${prenoms.autre}.`;
+  }
+  for (const c of [...payeurs, montant, maPart]) c.addEventListener("input", afficherParts);
+  afficherParts();
 
   const erreur = el("p", { className: "erreur" });
   erreur.setAttribute("role", "alert");
@@ -186,7 +223,8 @@ async function ecranSaisieIntervention(voiture, id) {
     champ("Montant en euros", montant),
     ...(voiture.partagee ? [
       el("fieldset", {}, el("legend", {}, "Payé par"),
-        ...payeurs.map((p) => el("label", { className: "choix" }, p, prenoms[p.value]))),
+        ...payeurs.map((p) => el("label", { className: "choix" }, p, prenoms[p.value] ?? "Tous les deux"))),
+      blocDeux,
       el("p", { className: "note" }, "Tout ce que tu notes ici est partagé à 50/50. N'y mets pas l'essence."),
     ] : []),
     champ("Date", date),
@@ -202,10 +240,13 @@ async function ecranSaisieIntervention(voiture, id) {
 
     const centimes = lireMontant(montant.value);
     const kilometres = km.value.trim() === "" ? null : lireKm(km.value);
-    const payeur = voiture.partagee ? payeurs.find((p) => p.checked)?.value : "moi";
+    const payeur = voiture.partagee ? payeurChoisi() : "moi";
+    const centimesMoi = payeur === "deux" ? lireMontant(maPart.value) : null;
     const probleme =
       centimes === null ? "Entre un montant en euros, par exemple 149,90."
       : !payeur ? "Choisis qui a payé."
+      : payeur === "deux" && !partValide(centimesMoi, centimes)
+        ? `Le montant payé par ${prenoms.moi} doit être entre 0 et le total de la facture.`
       : !date.value || date.value > aujourdhui() ? "Choisis une date qui n'est pas dans le futur."
       : km.value.trim() !== "" && kilometres === null ? "Entre un nombre entier de kilomètres, par exemple 185000."
       : "";
@@ -227,6 +268,7 @@ async function ecranSaisieIntervention(voiture, id) {
         libelle: libelle.value.trim(),
         centimes,
         payeur,
+        ...(payeur === "deux" ? { centimesMoi } : {}),
         photos: photos.map((p) => p.id),
       };
       const anciennes = ancienne?.photos ?? [];

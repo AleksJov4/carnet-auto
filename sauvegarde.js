@@ -4,9 +4,10 @@ const CLE_EXPORT = "carnet-entretien-dernier-export";
 const CLE_MODIFIE = "carnet-entretien-modifie";
 
 // Format 1 : relevés seuls. Format 2 : + interventions, photos et prénoms.
+// Format 3 : + remboursements.
 // À augmenter quand le contenu du fichier change, en gardant la lecture
 // des anciens formats.
-const FORMAT_SAUVEGARDE = 2;
+const FORMAT_SAUVEGARDE = 3;
 
 // --- Création du fichier ---
 
@@ -42,6 +43,7 @@ async function creerFichierSauvegarde() {
     releves: donnees.releves,
     interventions: donnees.interventions,
     reglages: donnees.reglages,
+    remboursements: donnees.remboursements,
   });
   const morceaux = [entete.slice(0, -1), ',"photos":['];
   for (const [rang, photo] of donnees.photos.entries()) {
@@ -77,8 +79,15 @@ const interventionValide = (i) =>
   dateValide(i.date) && (i.km === null || kmValide(i.km)) &&
   CATEGORIES.includes(i.categorie) && typeof i.libelle === "string" &&
   Number.isInteger(i.centimes) && i.centimes >= 0 && i.centimes <= CENTIMES_MAX &&
-  ["moi", "autre"].includes(i.payeur) &&
+  (["moi", "autre"].includes(i.payeur) || (
+    i.payeur === "deux" && VOITURES.some((v) => v.id === i.voitureId && v.partagee) &&
+    Number.isInteger(i.centimesMoi) && i.centimesMoi > 0 && i.centimesMoi < i.centimes)) &&
   Array.isArray(i.photos) && i.photos.every(idValide);
+
+const remboursementValide = (r) =>
+  estObjet(r) && idValide(r.id) && VOITURES.some((v) => v.id === r.voitureId && v.partagee) &&
+  dateValide(r.date) && Number.isInteger(r.centimes) && r.centimes > 0 &&
+  r.centimes <= CENTIMES_MAX && ["moi", "autre"].includes(r.de);
 
 const reglageValide = (r) =>
   estObjet(r) && r.id === "prenoms" && typeof r.moi === "string" && typeof r.autre === "string";
@@ -113,25 +122,26 @@ function lireSauvegarde(texte) {
   const incorrecte = new Error("Cette sauvegarde contient des données incorrectes.");
   if (!Number.isInteger(brut.format) || brut.format < 1 || isNaN(new Date(brut.exporteLe))) throw incorrecte;
   if (brut.format === 1) Object.assign(brut, { interventions: [], photos: [], reglages: [] });
+  if (brut.format < 3) brut.remboursements = [];
 
-  const { exporteLe, releves, interventions, reglages } = brut;
-  if (![releves, interventions, reglages, brut.photos].every(Array.isArray)) throw incorrecte;
+  const { exporteLe, releves, interventions, reglages, remboursements } = brut;
+  if (![releves, interventions, reglages, remboursements, brut.photos].every(Array.isArray)) throw incorrecte;
   const photos = brut.photos.map(lirePhotoSauvegardee);
   if (
     !releves.every(releveValide) || !interventions.every(interventionValide) ||
-    !reglages.every(reglageValide) || photos.includes(null)
+    !reglages.every(reglageValide) || !remboursements.every(remboursementValide) || photos.includes(null)
   ) throw incorrecte;
 
   // Chaque photo appartient à une seule intervention, et aucune ne manque.
   const attendues = interventions.flatMap((i) => i.photos);
   const presentes = new Set(photos.map((p) => p.id));
   if (
-    ![releves, interventions, reglages, photos].every((l) => sansDoublon(l.map((x) => x.id))) ||
+    ![releves, interventions, reglages, remboursements, photos].every((l) => sansDoublon(l.map((x) => x.id))) ||
     !sansDoublon(attendues) || attendues.length !== photos.length ||
     !attendues.every((id) => presentes.has(id))
   ) throw incorrecte;
 
-  return { exporteLe, releves, interventions, photos, reglages };
+  return { exporteLe, releves, interventions, photos, reglages, remboursements };
 }
 
 // Remplace tout en une seule opération : si elle échoue, rien ne change.
@@ -157,7 +167,8 @@ function texteDernierExport() {
 
 const compter = (n, mot) => `${n} ${mot}${n > 1 ? "s" : ""}`;
 const resumer = (d) =>
-  [compter(d.releves.length, "relevé"), compter(d.interventions.length, "intervention"), compter(d.photos.length, "photo")].join(", ");
+  [compter(d.releves.length, "relevé"), compter(d.interventions.length, "intervention"),
+    compter(d.remboursements.length, "remboursement"), compter(d.photos.length, "photo")].join(", ");
 
 async function ecranSauvegarde() {
   // Le fichier est préparé d'avance : l'iPhone n'ouvre la feuille de partage

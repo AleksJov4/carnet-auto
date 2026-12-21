@@ -1,6 +1,6 @@
 // Affichage des écrans principaux et relevés de kilométrage.
 
-const VERSION = "Étape 3";
+const VERSION = "Étape 4";
 const ecran = document.getElementById("ecran");
 const fenetre = document.getElementById("fenetre-km");
 const champKm = document.getElementById("km");
@@ -67,6 +67,8 @@ function choisirEcran() {
   if (action === "modifier") return ecranSaisieIntervention(voiture, id);
   if (action === "voir") return ecranIntervention(voiture, id);
   if (action === "prenoms" && voiture.partagee) return ecranPrenoms(voiture);
+  if (action === "recap" && voiture.partagee) return ecranRecap(voiture);
+  if (action === "rembourser" && voiture.partagee) return ecranRemboursement(voiture);
   return ecranVoiture(voiture);
 }
 
@@ -149,6 +151,7 @@ async function ecranVoiture(voiture) {
     el("a", { className: "retour", href: "#" }, "‹ Mes voitures"),
     el("h1", {}, voiture.nom),
     ...(voiture.partagee ? [
+      ...await blocSolde(voiture, interventions, prenoms),
       el("a", { className: "ligne", href: `#${voiture.id}/prenoms` },
         el("span", {}, "Prénoms"),
         el("span", { className: "note" }, `${prenoms.moi} et ${prenoms.autre}`)),
