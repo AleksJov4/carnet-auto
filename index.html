@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f3f4f6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111315" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-title" content="Carnet auto">
+<title>Carnet auto</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icone-180.png">
+<link rel="icon" href="icone-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="ecran"></main>
+
+<dialog id="fenetre-km" aria-labelledby="titre-km">
+  <form id="form-km" novalidate>
+    <h2 id="titre-km">Nouveau relevé</h2>
+    <label for="km">Kilométrage au compteur</label>
+    <input id="km" inputmode="numeric" autocomplete="off" placeholder="ex. 185 000">
+    <label for="date">Date du relevé</label>
+    <input id="date" type="date">
+    <p id="erreur-km" class="erreur" role="alert"></p>
+    <div class="boutons">
+      <button type="button" id="annuler-km" class="secondaire">Annuler</button>
+      <button type="submit">Enregistrer</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="donnees.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
