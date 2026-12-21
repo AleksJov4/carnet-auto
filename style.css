@@ -63,7 +63,7 @@ h2 { font-size: 20px; margin: 28px 0 10px; }
 .liste li { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; }
 .liste li + li { border-top: 1px solid var(--trait); }
 .liste strong { display: block; font-variant-numeric: tabular-nums; }
-button {
+button, .bouton {
   min-height: 48px;
   padding: 0 18px;
   border: 0;
@@ -73,8 +73,8 @@ button {
   font: inherit;
   font-weight: 600;
 }
-button.large { width: 100%; }
-button.secondaire { background: transparent; color: var(--texte); border: 1px solid var(--trait); }
+.large { width: 100%; }
+.secondaire { background: transparent; color: var(--texte); border: 1px solid var(--trait); }
 button.supprimer { background: transparent; color: var(--erreur); padding: 0 0 0 12px; font-weight: 400; font-size: 15px; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 dialog {
@@ -89,7 +89,7 @@ dialog {
 dialog::backdrop { background: rgb(0 0 0 / 0.5); }
 dialog h2 { margin-top: 0; }
 label { display: block; margin: 14px 0 6px; font-size: 15px; }
-input {
+input:not([type="radio"]), select {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
@@ -116,3 +116,43 @@ input {
   text-decoration: none;
 }
 .message { min-height: 1.4em; margin-top: 16px; font-weight: 600; }
+.bouton { display: flex; align-items: center; justify-content: center; text-decoration: none; }
+.bouton.large, button.large { margin-bottom: 12px; }
+button:disabled { opacity: 0.5; }
+.danger { color: var(--erreur); }
+.espace { margin-top: 24px; }
+.intervention {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 12px;
+  width: 100%;
+  color: inherit;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.intervention .note { grid-column: 1 / -1; }
+.montant { white-space: nowrap; }
+dl.liste div { display: flex; justify-content: space-between; gap: 16px; padding: 12px 0; }
+dl.liste div + div { border-top: 1px solid var(--trait); }
+dt { color: var(--discret); }
+dd { margin: 0; text-align: right; font-weight: 600; overflow-wrap: anywhere; }
+label > input, label > select { margin-top: 6px; }
+label > .note { display: block; margin-top: 6px; }
+fieldset { margin: 14px 0 0; padding: 0; border: 0; }
+legend { padding: 0; font-size: 15px; }
+.choix { display: flex; align-items: center; gap: 12px; min-height: 48px; margin: 0; font-size: 17px; }
+.choix input { width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
+.apercus { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.apercus img { display: block; width: 100%; height: 110px; object-fit: cover; border-radius: 10px; }
+.apercus .supprimer { width: 100%; padding: 0; }
+.facture { display: block; width: 100%; margin-bottom: 12px; border-radius: 12px; }
+.boutons .large { margin-bottom: 0; }
+select {
+  padding-right: 40px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--discret) 50%),
+    linear-gradient(-45deg, transparent 50%, var(--discret) 50%);
+  background-position: right 22px center, right 16px center;
+  background-size: 6px 6px;
+  background-repeat: no-repeat;
+}

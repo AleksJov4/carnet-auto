@@ -1,6 +1,6 @@
-// Affichage et actions.
+// Affichage des écrans principaux et relevés de kilométrage.
 
-const VERSION = "Étape 2";
+const VERSION = "Étape 3";
 const ecran = document.getElementById("ecran");
 const fenetre = document.getElementById("fenetre-km");
 const champKm = document.getElementById("km");
@@ -34,13 +34,17 @@ function lireKm(texte) {
   const t = texte.trim();
   if (!/^(\d+|\d{1,3}([\s.]\d{3})+)$/.test(t)) return null;
   const km = Number(t.replace(/[\s.]/g, ""));
-  return km <= 1999999 ? km : null;
+  return km <= KM_MAX ? km : null;
 }
 
-// Un compteur ne recule pas : cherche un relevé qui contredit la saisie.
-function trouverContradiction(releves, date, km) {
-  return releves.find(
+// Un compteur ne recule pas : demande confirmation si la saisie contredit
+// un kilométrage déjà connu.
+function confirmerKm(connus, date, km) {
+  const conflit = connus.find(
     (r) => (r.date < date && r.km > km) || (r.date > date && r.km < km)
+  );
+  return !conflit || confirm(
+    `Incohérent avec le relevé du ${afficherDate(conflit.date)} (${afficherKm(conflit.km)}). Enregistrer quand même ?`
   );
 }
 
@@ -49,25 +53,37 @@ const estInstallee = () =>
   matchMedia("(display-mode: standalone)").matches;
 
 // --- Écrans ---
+// L'adresse indique l'écran : #gta, #gta/ajouter, #gta/voir/…, #sauvegarde
 
-function voitureCourante() {
-  return VOITURES.find((v) => "#" + v.id === location.hash);
+const adresse = () => location.hash.slice(1).split("/");
+const voitureCourante = () => VOITURES.find((v) => v.id === adresse()[0]);
+
+function choisirEcran() {
+  const [debut, action, id] = adresse();
+  const voiture = voitureCourante();
+  if (debut === "sauvegarde") return ecranSauvegarde();
+  if (!voiture) return ecranAccueil();
+  if (action === "ajouter") return ecranSaisieIntervention(voiture);
+  if (action === "modifier") return ecranSaisieIntervention(voiture, id);
+  if (action === "voir") return ecranIntervention(voiture, id);
+  if (action === "prenoms" && voiture.partagee) return ecranPrenoms(voiture);
+  return ecranVoiture(voiture);
 }
 
+let dernierAffichage = 0;
+
 async function afficher() {
-  const voiture = voitureCourante();
+  const numero = ++dernierAffichage;
+  let contenu;
   try {
-    const contenu = voiture ? await ecranVoiture(voiture)
-      : location.hash === "#sauvegarde" ? await ecranSauvegarde()
-      : await ecranAccueil();
-    ecran.replaceChildren(...contenu);
+    contenu = await choisirEcran();
   } catch (erreur) {
     console.error(erreur);
-    ecran.replaceChildren(
-      el("p", { className: "erreur" },
-        "Impossible de lire les données sur cet appareil. Ferme l'app puis rouvre-la.")
-    );
+    contenu = [el("p", { className: "erreur" },
+      "Impossible de lire les données sur cet appareil. Ferme l'app puis rouvre-la.")];
   }
+  // Si on a changé d'écran entre-temps, celui-ci n'est plus le bon.
+  if (numero === dernierAffichage) ecran.replaceChildren(...contenu);
 }
 
 async function ecranAccueil() {
@@ -81,13 +97,13 @@ async function ecranAccueil() {
   }
 
   for (const voiture of VOITURES) {
-    const [dernier] = await lireReleves(voiture.id);
+    const [dernier] = await lireKilometrages(voiture.id);
     contenu.push(
       el("a", { className: "carte", href: "#" + voiture.id },
         el("span", { className: "nom" }, voiture.nom),
         el("span", { className: "note" }, voiture.note),
         el("span", { className: "km" }, dernier ? afficherKm(dernier.km) : "Aucun relevé"),
-        el("span", { className: "note" }, dernier ? "Relevé du " + afficherDate(dernier.date) : "")
+        el("span", { className: "note" }, dernier ? "Au " + afficherDate(dernier.date) : "")
       )
     );
   }
@@ -102,7 +118,9 @@ async function ecranAccueil() {
 }
 
 async function ecranVoiture(voiture) {
-  const releves = await lireReleves(voiture.id);
+  const [releves, interventions, prenoms] = [
+    await lireReleves(voiture.id), await lireInterventions(voiture.id), await lirePrenoms(),
+  ];
   const liste = el("ul", { className: "liste" });
 
   for (const r of releves) {
@@ -130,115 +148,18 @@ async function ecranVoiture(voiture) {
   return [
     el("a", { className: "retour", href: "#" }, "‹ Mes voitures"),
     el("h1", {}, voiture.nom),
-    el("button", { type: "button", className: "large", onclick: ouvrirFenetre }, "Ajouter un relevé"),
-    el("h2", {}, "Kilométrage"),
+    ...(voiture.partagee ? [
+      el("a", { className: "ligne", href: `#${voiture.id}/prenoms` },
+        el("span", {}, "Prénoms"),
+        el("span", { className: "note" }, `${prenoms.moi} et ${prenoms.autre}`)),
+    ] : []),
+    el("h2", {}, "Interventions"),
+    el("a", { className: "bouton large", href: `#${voiture.id}/ajouter` }, "Ajouter une intervention"),
+    listeInterventions(voiture, interventions, prenoms),
+    el("h2", {}, "Relevés de kilométrage"),
+    el("button", { type: "button", className: "large secondaire", onclick: ouvrirFenetre }, "Ajouter un relevé"),
     releves.length ? liste : el("p", { className: "note" }, "Aucun relevé pour l'instant."),
   ];
-}
-
-// --- Sauvegarde ---
-
-const CLE_EXPORT = "carnet-entretien-dernier-export";
-
-function texteDernierExport() {
-  const date = localStorage.getItem(CLE_EXPORT);
-  return date ? "Dernier export : " + afficherDate(date) : "Aucun export";
-}
-
-const compterReleves = (n) => `${n} relevé${n > 1 ? "s" : ""}`;
-
-async function ecranSauvegarde() {
-  // Le fichier est préparé d'avance : l'iPhone n'ouvre la feuille de partage
-  // que si elle est demandée juste après le toucher.
-  const sauvegarde = await creerSauvegarde();
-  const fichier = new File(
-    [JSON.stringify(sauvegarde, null, 2)],
-    `carnet-auto-${aujourdhui()}.json`,
-    { type: "application/json" }
-  );
-  const nombre = sauvegarde.releves.length;
-
-  const message = el("p", { className: "message" });
-  message.setAttribute("role", "status");
-  const dernierExport = el("p", { className: "note" }, texteDernierExport());
-
-  const exporter = el("button", { type: "button", className: "large" }, "Exporter mes données");
-  exporter.onclick = async () => {
-    try {
-      if (navigator.canShare?.({ files: [fichier] })) {
-        await navigator.share({ files: [fichier] });
-      } else {
-        telecharger(fichier);
-      }
-    } catch (erreur) {
-      if (erreur.name === "AbortError") {
-        message.textContent = "Export annulé.";
-      } else {
-        console.error(erreur);
-        message.textContent = "L'export a échoué. Réessaie.";
-      }
-      return;
-    }
-    localStorage.setItem(CLE_EXPORT, aujourdhui());
-    dernierExport.textContent = texteDernierExport();
-    message.textContent = "Vérifie que le fichier est bien là où tu l'as envoyé.";
-  };
-
-  const choix = el("input", { type: "file", accept: ".json,application/json", hidden: true });
-  const importer = el("button", { type: "button", className: "large secondaire" }, "Importer une sauvegarde");
-  importer.onclick = () => choix.click();
-  choix.onchange = async () => {
-    const choisi = choix.files[0];
-    choix.value = ""; // permet de reprendre le même fichier ensuite
-    if (!choisi) return;
-
-    let nouvelle;
-    try {
-      nouvelle = lireSauvegarde(await choisi.text());
-    } catch (erreur) {
-      message.textContent = erreur.message + " Rien n'a été modifié.";
-      return;
-    }
-
-    const du = new Date(nouvelle.exporteLe).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
-    if (!confirm(
-      `Sauvegarde du ${du} : ${compterReleves(nouvelle.releves.length)}.\n` +
-      `Elle remplacera TOUT le carnet actuel (${compterReleves(nombre)}). Continuer ?`
-    )) {
-      message.textContent = "Import annulé. Rien n'a été modifié.";
-      return;
-    }
-
-    try {
-      await remplacerDonnees(nouvelle);
-    } catch (erreur) {
-      console.error(erreur);
-      message.textContent = "L'import a échoué. Rien n'a été modifié.";
-      return;
-    }
-    await afficher();
-    ecran.querySelector(".message").textContent =
-      `Import terminé : ${compterReleves(nouvelle.releves.length)}.`;
-  };
-
-  return [
-    el("a", { className: "retour", href: "#" }, "‹ Mes voitures"),
-    el("h1", {}, "Sauvegarde"),
-    el("p", {}, `Le carnet contient ${compterReleves(nombre)}, uniquement sur ce téléphone. Exporte-le après chaque saisie importante et range le fichier ailleurs, par exemple dans iCloud Drive.`),
-    dernierExport,
-    exporter,
-    el("h2", {}, "Restaurer"),
-    el("p", {}, "L'import remplace tout le carnet. En cas de doute, exporte d'abord les données actuelles."),
-    importer,
-    choix,
-    message,
-  ];
-}
-
-function telecharger(fichier) {
-  const adresse = URL.createObjectURL(fichier);
-  el("a", { href: adresse, download: fichier.name }).click();
-  setTimeout(() => URL.revokeObjectURL(adresse), 60000);
 }
 
 // --- Saisie d'un relevé ---
@@ -274,10 +195,7 @@ document.getElementById("form-km").onsubmit = async (evenement) => {
   enregistrementEnCours = true;
   try {
     const voiture = voitureCourante();
-    const conflit = trouverContradiction(await lireReleves(voiture.id), date, km);
-    if (conflit && !confirm(
-      `Incohérent avec le relevé du ${afficherDate(conflit.date)} (${afficherKm(conflit.km)}). Enregistrer quand même ?`
-    )) return;
+    if (!confirmerKm(await lireKilometrages(voiture.id), date, km)) return;
     await ajouterReleve(voiture.id, date, km);
     fenetre.close();
     await afficher();
@@ -291,10 +209,10 @@ document.getElementById("form-km").onsubmit = async (evenement) => {
 
 // --- Démarrage ---
 
-addEventListener("hashchange", () => {
+addEventListener("hashchange", async () => {
   if (fenetre.open) fenetre.close();
+  await afficher();
   scrollTo(0, 0);
-  afficher();
 });
 afficher();
 

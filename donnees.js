@@ -2,18 +2,33 @@
 // Rien n'est envoyé sur Internet.
 
 const VOITURES = [
-  { id: "gta", nom: "Alfa 147 GTA", note: "Frais partagés à 50/50" },
-  { id: "golf", nom: "Golf 7", note: "" },
+  { id: "gta", nom: "Alfa 147 GTA", note: "Frais partagés à 50/50", partagee: true },
+  { id: "golf", nom: "Golf 7", note: "", partagee: false },
 ];
+
+const CATEGORIES = ["Entretien", "Réparation", "Pneus", "Assurance", "Consommables", "Autre"];
+
+const KM_MAX = 1999999;
+const CENTIMES_MAX = 9999999; // 99 999,99 €
+
+// Un « magasin » par type de données. Les photos sont à part pour que
+// l'affichage des listes n'ait pas à les charger.
+const MAGASINS = ["releves", "interventions", "photos", "reglages"];
 
 let baseOuverte = null;
 
 function ouvrirBase() {
   if (!baseOuverte) {
     baseOuverte = new Promise((ok, echec) => {
-      const demande = indexedDB.open("carnet-entretien", 1);
+      // Version 1 : relevés seuls (étapes 1 et 2). Version 2 : le reste.
+      const demande = indexedDB.open("carnet-entretien", 2);
       demande.onupgradeneeded = () => {
-        demande.result.createObjectStore("releves", { keyPath: "id" });
+        // N'ajoute que ce qui manque : les données existantes restent en place.
+        for (const nom of MAGASINS) {
+          if (!demande.result.objectStoreNames.contains(nom)) {
+            demande.result.createObjectStore(nom, { keyPath: "id" });
+          }
+        }
       };
       demande.onsuccess = () => {
         const base = demande.result;
@@ -27,97 +42,90 @@ function ouvrirBase() {
   return baseOuverte;
 }
 
+// Tout ce que fait `action` réussit ensemble, ou rien n'est modifié.
 async function operation(mode, action) {
   const base = await ouvrirBase();
   return new Promise((ok, echec) => {
-    const transaction = base.transaction("releves", mode);
-    const demande = action(transaction.objectStore("releves"));
+    const transaction = base.transaction(MAGASINS, mode);
+    let demande;
     // On attend la fin de la transaction : c'est là que l'écriture est acquise.
-    transaction.oncomplete = () => ok(demande.result);
-    transaction.onerror = () => echec(transaction.error);
+    transaction.oncomplete = () => ok(demande?.result);
     transaction.onabort = () => echec(transaction.error);
+    try {
+      demande = action((nom) => transaction.objectStore(nom));
+    } catch (erreur) {
+      transaction.abort();
+      echec(erreur);
+    }
   });
 }
+
+const lireTout = (nom) => operation("readonly", (m) => m(nom).getAll());
+
+// Écrit, puis retient que le carnet a changé depuis le dernier export.
+async function ecrire(action) {
+  await operation("readwrite", action);
+  localStorage.setItem(CLE_MODIFIE, "oui");
+}
+
+const parDate = (a, b) => b.date.localeCompare(a.date) || (b.km ?? 0) - (a.km ?? 0);
+
+// --- Relevés de kilométrage ---
 
 // Relevés d'une voiture, du plus récent au plus ancien.
 async function lireReleves(voitureId) {
-  const tous = await operation("readonly", (t) => t.getAll());
-  return tous
-    .filter((r) => r.voitureId === voitureId)
-    .sort((a, b) => b.date.localeCompare(a.date) || b.km - a.km);
+  return (await lireTout("releves")).filter((r) => r.voitureId === voitureId).sort(parDate);
 }
 
-function ajouterReleve(voitureId, date, km) {
-  const releve = { id: crypto.randomUUID(), voitureId, date, km };
-  return operation("readwrite", (t) => t.add(releve));
+const ajouterReleve = (voitureId, date, km) =>
+  ecrire((m) => m("releves").add({ id: crypto.randomUUID(), voitureId, date, km }));
+
+const supprimerReleve = (id) => ecrire((m) => m("releves").delete(id));
+
+// Tous les kilométrages connus : relevés, et interventions qui en ont un.
+async function lireKilometrages(voitureId) {
+  const interventions = await lireInterventions(voitureId);
+  return [...await lireReleves(voitureId), ...interventions.filter((i) => i.km !== null)]
+    .sort(parDate);
 }
 
-function supprimerReleve(id) {
-  return operation("readwrite", (t) => t.delete(id));
+// --- Interventions ---
+// { id, voitureId, date, km ou null, categorie, libelle, centimes,
+//   payeur: "moi" ou "autre", photos: [identifiants] }
+// Les montants sont en centimes entiers pour éviter les erreurs d'arrondi.
+
+async function lireInterventions(voitureId) {
+  return (await lireTout("interventions")).filter((i) => i.voitureId === voitureId).sort(parDate);
 }
 
-// --- Sauvegarde ---
+const lireIntervention = (id) => operation("readonly", (m) => m("interventions").get(id));
 
-// À augmenter quand le contenu du fichier change.
-const FORMAT_SAUVEGARDE = 1;
-
-async function creerSauvegarde() {
-  return {
-    application: "carnet-entretien",
-    format: FORMAT_SAUVEGARDE,
-    exporteLe: new Date().toISOString(),
-    releves: await operation("readonly", (t) => t.getAll()),
-  };
+async function lirePhotos(ids) {
+  return Promise.all(ids.map((id) => operation("readonly", (m) => m("photos").get(id))));
 }
 
-function dateValide(texte) {
-  if (typeof texte !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(texte)) return false;
-  const d = new Date(texte + "T00:00:00Z");
-  return !isNaN(d) && d.toISOString().startsWith(texte);
-}
-
-function releveValide(r) {
-  return r !== null && typeof r === "object" &&
-    typeof r.id === "string" && r.id !== "" &&
-    VOITURES.some((v) => v.id === r.voitureId) &&
-    dateValide(r.date) &&
-    Number.isInteger(r.km) && r.km >= 0 && r.km <= 1999999;
-}
-
-// Vérifie tout le fichier avant de toucher aux données.
-// Lève une erreur dont le message peut être montré tel quel.
-function lireSauvegarde(texte) {
-  let contenu;
-  try {
-    contenu = JSON.parse(texte);
-  } catch {
-    throw new Error("Ce fichier est abîmé ou n'est pas une sauvegarde du carnet.");
-  }
-  if (contenu?.application !== "carnet-entretien") {
-    throw new Error("Ce fichier n'est pas une sauvegarde du carnet.");
-  }
-  if (contenu.format > FORMAT_SAUVEGARDE) {
-    throw new Error("Cette sauvegarde vient d'une version plus récente de l'app. Mets l'app à jour d'abord.");
-  }
-  const { releves } = contenu;
-  if (
-    !Number.isInteger(contenu.format) || contenu.format < 1 ||
-    isNaN(new Date(contenu.exporteLe)) ||
-    !Array.isArray(releves) || !releves.every(releveValide) ||
-    new Set(releves.map((r) => r.id)).size !== releves.length
-  ) {
-    throw new Error("Cette sauvegarde contient des données incorrectes.");
-  }
-  return contenu;
-}
-
-// Remplace tout en une seule opération : si elle échoue, rien ne change.
-function remplacerDonnees(sauvegarde) {
-  return operation("readwrite", (t) => {
-    const demande = t.clear();
-    for (const { id, voitureId, date, km } of sauvegarde.releves) {
-      t.add({ id, voitureId, date, km });
-    }
-    return demande;
+// Enregistre l'intervention, ses nouvelles photos et retire les anciennes.
+function enregistrerIntervention(intervention, nouvellesPhotos, idsPhotosRetirees) {
+  return ecrire((m) => {
+    m("interventions").put(intervention);
+    for (const photo of nouvellesPhotos) m("photos").put(photo);
+    for (const id of idsPhotosRetirees) m("photos").delete(id);
   });
 }
+
+function supprimerIntervention(intervention) {
+  return ecrire((m) => {
+    m("interventions").delete(intervention.id);
+    for (const id of intervention.photos) m("photos").delete(id);
+  });
+}
+
+// --- Prénoms (saisis dans l'app, jamais écrits dans le code) ---
+
+async function lirePrenoms() {
+  const p = await operation("readonly", (m) => m("reglages").get("prenoms"));
+  return { moi: p?.moi || "Moi", autre: p?.autre || "L'autre propriétaire" };
+}
+
+const enregistrerPrenoms = (moi, autre) =>
+  ecrire((m) => m("reglages").put({ id: "prenoms", moi, autre }));
