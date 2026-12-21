@@ -1,6 +1,6 @@
 // Affichage et actions.
 
-const VERSION = "Étape 1";
+const VERSION = "Étape 2";
 const ecran = document.getElementById("ecran");
 const fenetre = document.getElementById("fenetre-km");
 const champKm = document.getElementById("km");
@@ -57,7 +57,9 @@ function voitureCourante() {
 async function afficher() {
   const voiture = voitureCourante();
   try {
-    const contenu = voiture ? await ecranVoiture(voiture) : await ecranAccueil();
+    const contenu = voiture ? await ecranVoiture(voiture)
+      : location.hash === "#sauvegarde" ? await ecranSauvegarde()
+      : await ecranAccueil();
     ecran.replaceChildren(...contenu);
   } catch (erreur) {
     console.error(erreur);
@@ -91,8 +93,10 @@ async function ecranAccueil() {
   }
 
   contenu.push(
-    el("p", { className: "pied" },
-      VERSION + " · Version de test sans sauvegarde : n'y mets pas encore de vraies données.")
+    el("a", { className: "ligne", href: "#sauvegarde" },
+      el("span", {}, "Sauvegarde"),
+      el("span", { className: "note" }, texteDernierExport())),
+    el("p", { className: "pied" }, VERSION)
   );
   return contenu;
 }
@@ -130,6 +134,111 @@ async function ecranVoiture(voiture) {
     el("h2", {}, "Kilométrage"),
     releves.length ? liste : el("p", { className: "note" }, "Aucun relevé pour l'instant."),
   ];
+}
+
+// --- Sauvegarde ---
+
+const CLE_EXPORT = "carnet-entretien-dernier-export";
+
+function texteDernierExport() {
+  const date = localStorage.getItem(CLE_EXPORT);
+  return date ? "Dernier export : " + afficherDate(date) : "Aucun export";
+}
+
+const compterReleves = (n) => `${n} relevé${n > 1 ? "s" : ""}`;
+
+async function ecranSauvegarde() {
+  // Le fichier est préparé d'avance : l'iPhone n'ouvre la feuille de partage
+  // que si elle est demandée juste après le toucher.
+  const sauvegarde = await creerSauvegarde();
+  const fichier = new File(
+    [JSON.stringify(sauvegarde, null, 2)],
+    `carnet-auto-${aujourdhui()}.json`,
+    { type: "application/json" }
+  );
+  const nombre = sauvegarde.releves.length;
+
+  const message = el("p", { className: "message" });
+  message.setAttribute("role", "status");
+  const dernierExport = el("p", { className: "note" }, texteDernierExport());
+
+  const exporter = el("button", { type: "button", className: "large" }, "Exporter mes données");
+  exporter.onclick = async () => {
+    try {
+      if (navigator.canShare?.({ files: [fichier] })) {
+        await navigator.share({ files: [fichier] });
+      } else {
+        telecharger(fichier);
+      }
+    } catch (erreur) {
+      if (erreur.name === "AbortError") {
+        message.textContent = "Export annulé.";
+      } else {
+        console.error(erreur);
+        message.textContent = "L'export a échoué. Réessaie.";
+      }
+      return;
+    }
+    localStorage.setItem(CLE_EXPORT, aujourdhui());
+    dernierExport.textContent = texteDernierExport();
+    message.textContent = "Vérifie que le fichier est bien là où tu l'as envoyé.";
+  };
+
+  const choix = el("input", { type: "file", accept: ".json,application/json", hidden: true });
+  const importer = el("button", { type: "button", className: "large secondaire" }, "Importer une sauvegarde");
+  importer.onclick = () => choix.click();
+  choix.onchange = async () => {
+    const choisi = choix.files[0];
+    choix.value = ""; // permet de reprendre le même fichier ensuite
+    if (!choisi) return;
+
+    let nouvelle;
+    try {
+      nouvelle = lireSauvegarde(await choisi.text());
+    } catch (erreur) {
+      message.textContent = erreur.message + " Rien n'a été modifié.";
+      return;
+    }
+
+    const du = new Date(nouvelle.exporteLe).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
+    if (!confirm(
+      `Sauvegarde du ${du} : ${compterReleves(nouvelle.releves.length)}.\n` +
+      `Elle remplacera TOUT le carnet actuel (${compterReleves(nombre)}). Continuer ?`
+    )) {
+      message.textContent = "Import annulé. Rien n'a été modifié.";
+      return;
+    }
+
+    try {
+      await remplacerDonnees(nouvelle);
+    } catch (erreur) {
+      console.error(erreur);
+      message.textContent = "L'import a échoué. Rien n'a été modifié.";
+      return;
+    }
+    await afficher();
+    ecran.querySelector(".message").textContent =
+      `Import terminé : ${compterReleves(nouvelle.releves.length)}.`;
+  };
+
+  return [
+    el("a", { className: "retour", href: "#" }, "‹ Mes voitures"),
+    el("h1", {}, "Sauvegarde"),
+    el("p", {}, `Le carnet contient ${compterReleves(nombre)}, uniquement sur ce téléphone. Exporte-le après chaque saisie importante et range le fichier ailleurs, par exemple dans iCloud Drive.`),
+    dernierExport,
+    exporter,
+    el("h2", {}, "Restaurer"),
+    el("p", {}, "L'import remplace tout le carnet. En cas de doute, exporte d'abord les données actuelles."),
+    importer,
+    choix,
+    message,
+  ];
+}
+
+function telecharger(fichier) {
+  const adresse = URL.createObjectURL(fichier);
+  el("a", { href: adresse, download: fichier.name }).click();
+  setTimeout(() => URL.revokeObjectURL(adresse), 60000);
 }
 
 // --- Saisie d'un relevé ---

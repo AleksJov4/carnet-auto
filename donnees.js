@@ -55,3 +55,69 @@ function ajouterReleve(voitureId, date, km) {
 function supprimerReleve(id) {
   return operation("readwrite", (t) => t.delete(id));
 }
+
+// --- Sauvegarde ---
+
+// À augmenter quand le contenu du fichier change.
+const FORMAT_SAUVEGARDE = 1;
+
+async function creerSauvegarde() {
+  return {
+    application: "carnet-entretien",
+    format: FORMAT_SAUVEGARDE,
+    exporteLe: new Date().toISOString(),
+    releves: await operation("readonly", (t) => t.getAll()),
+  };
+}
+
+function dateValide(texte) {
+  if (typeof texte !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(texte)) return false;
+  const d = new Date(texte + "T00:00:00Z");
+  return !isNaN(d) && d.toISOString().startsWith(texte);
+}
+
+function releveValide(r) {
+  return r !== null && typeof r === "object" &&
+    typeof r.id === "string" && r.id !== "" &&
+    VOITURES.some((v) => v.id === r.voitureId) &&
+    dateValide(r.date) &&
+    Number.isInteger(r.km) && r.km >= 0 && r.km <= 1999999;
+}
+
+// Vérifie tout le fichier avant de toucher aux données.
+// Lève une erreur dont le message peut être montré tel quel.
+function lireSauvegarde(texte) {
+  let contenu;
+  try {
+    contenu = JSON.parse(texte);
+  } catch {
+    throw new Error("Ce fichier est abîmé ou n'est pas une sauvegarde du carnet.");
+  }
+  if (contenu?.application !== "carnet-entretien") {
+    throw new Error("Ce fichier n'est pas une sauvegarde du carnet.");
+  }
+  if (contenu.format > FORMAT_SAUVEGARDE) {
+    throw new Error("Cette sauvegarde vient d'une version plus récente de l'app. Mets l'app à jour d'abord.");
+  }
+  const { releves } = contenu;
+  if (
+    !Number.isInteger(contenu.format) || contenu.format < 1 ||
+    isNaN(new Date(contenu.exporteLe)) ||
+    !Array.isArray(releves) || !releves.every(releveValide) ||
+    new Set(releves.map((r) => r.id)).size !== releves.length
+  ) {
+    throw new Error("Cette sauvegarde contient des données incorrectes.");
+  }
+  return contenu;
+}
+
+// Remplace tout en une seule opération : si elle échoue, rien ne change.
+function remplacerDonnees(sauvegarde) {
+  return operation("readwrite", (t) => {
+    const demande = t.clear();
+    for (const { id, voitureId, date, km } of sauvegarde.releves) {
+      t.add({ id, voitureId, date, km });
+    }
+    return demande;
+  });
+}
