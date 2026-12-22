@@ -6,9 +6,10 @@ const CLE_MODIFIE = "carnet-entretien-modifie";
 // Format 1 : relevés seuls. Format 2 : + interventions, photos et prénoms.
 // Format 3 : + remboursements. Format 4 : + échéances.
 // Format 5 : + photo de chaque voiture, parmi les photos.
+// Format 6 : + infos de chaque voiture, parmi les réglages.
 // À augmenter quand le contenu du fichier change, en gardant la lecture
 // des anciens formats.
-const FORMAT_SAUVEGARDE = 5;
+const FORMAT_SAUVEGARDE = 6;
 
 // --- Création du fichier ---
 
@@ -101,7 +102,9 @@ const echeanceValide = (e) =>
   (e.repeterKm === null || (e.km !== null && kmValide(e.repeterKm) && e.repeterKm > 0));
 
 const reglageValide = (r) =>
-  estObjet(r) && r.id === "prenoms" && typeof r.moi === "string" && typeof r.autre === "string";
+  estObjet(r) && (r.id === "prenoms"
+    ? typeof r.moi === "string" && typeof r.autre === "string"
+    : infosValides(r));
 
 function lirePhotoSauvegardee(p) {
   if (!estObjet(p) || !idValide(p.id) || typeof p.jpeg !== "string") return null;
@@ -183,7 +186,8 @@ function texteDernierExport() {
 const resumer = (d) =>
   [compter(d.releves.length, "relevé"), compter(d.interventions.length, "intervention"),
     compter(d.remboursements.length, "remboursement"), compter(d.echeances.length, "échéance"),
-    compter(d.photos.length, "photo")].join(", ");
+    compter(d.photos.length, "photo"),
+    compter(d.reglages.filter((r) => r.id !== "prenoms").length, "fiche") + " d'infos"].join(", ");
 
 async function ecranSauvegarde() {
   // Le fichier est préparé d'avance : l'iPhone n'ouvre la feuille de partage

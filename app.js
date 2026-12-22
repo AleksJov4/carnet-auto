@@ -1,6 +1,6 @@
 // Navigation, accueil, fiche d'une voiture et relevés de kilométrage.
 
-const VERSION = "Étape 9";
+const VERSION = "Étape 10";
 const ecran = document.getElementById("ecran");
 const feuille = document.getElementById("feuille");
 
@@ -15,6 +15,7 @@ const ONGLETS = [
   { id: "", nom: "Dépenses", contenu: ongletDepenses, ajouter: "ajouter", ajout: "Ajouter une dépense" },
   { id: "echeances", nom: "Échéances", contenu: ongletEcheances, ajouter: "echeance", ajout: "Ajouter une échéance" },
   { id: "km", nom: "Km", contenu: ongletKm, ajouter: "releve", ajout: "Ajouter un relevé" },
+  { id: "infos", nom: "Infos", contenu: ongletInfos, ajouter: "modifier-infos", ajout: "Modifier les infos", bouton: ["modifier", "Modifier"] },
 ];
 
 function choisirEcran() {
@@ -28,6 +29,7 @@ function choisirEcran() {
     case "voir": return ecranIntervention(voiture, id);
     case "echeance": return ecranSaisieEcheance(voiture, id);
     case "fait": return ecranFait(voiture, id);
+    case "modifier-infos": return ecranSaisieInfos(voiture);
     case "reglages": return ecranReglages(voiture);
     case "releve": return id ? ecranDetailReleve(voiture, id) : ecranReleve(voiture);
   }
@@ -57,8 +59,8 @@ async function afficher() {
   if (numero === dernierAffichage) ecran.replaceChildren(...contenu);
 }
 
-const boutonAjouter = (options) => {
-  const bouton = el(options.href ? "a" : "button", { className: "ajouter", ...options }, picto("plus", 22), "Ajouter");
+const boutonAjouter = (options, [nom, texte] = ["plus", "Ajouter"]) => {
+  const bouton = el(options.href ? "a" : "button", { className: "ajouter", ...options }, picto(nom, 22), texte);
   if (options.description) bouton.setAttribute("aria-label", options.description);
   return bouton;
 };
@@ -175,7 +177,7 @@ async function ecranVoiture(voiture, onglet = ONGLETS[0]) {
     ...(voiture.partagee ? [await blocSolde(voiture)] : []),
     onglets,
     ...await onglet.contenu(voiture),
-    boutonAjouter({ href: `#${voiture.id}/${onglet.ajouter}`, description: onglet.ajout }),
+    boutonAjouter({ href: `#${voiture.id}/${onglet.ajouter}`, description: onglet.ajout }, onglet.bouton),
   ];
 }
 
