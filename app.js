@@ -1,6 +1,6 @@
 // Navigation, accueil, fiche d'une voiture et relevés de kilométrage.
 
-const VERSION = "Étape 6";
+const VERSION = "Étape 7";
 const ecran = document.getElementById("ecran");
 const feuille = document.getElementById("feuille");
 
@@ -99,33 +99,49 @@ async function ecranAccueil() {
   ];
 }
 
-// Feuille « Ajouter » : quelle voiture, puis quoi.
+// Feuille « Ajouter » : d'abord quelle voiture, puis quoi. Aucune voiture
+// n'est choisie d'avance, pour ne pas noter une dépense sur la mauvaise.
 async function ouvrirFeuille() {
-  const kilometrages = {};
-  for (const v of VOITURES) [kilometrages[v.id]] = await lireKilometrages(v.id);
-
-  const choix = groupe();
-  const voiture = segments("voiture", VOITURES.map((v) => [v.id, v.nom]), VOITURES[0].id, remplir);
-  voiture.bloc.setAttribute("aria-label", "Voiture");
-  function remplir() {
-    const v = VOITURES.find((x) => x.id === voiture.valeur());
-    const dernier = kilometrages[v.id];
-    const lien = (nom, titre, detail, action) =>
-      ligne({ gauche: tuile(nom), titre, detail, droite: chevron(), href: `#${v.id}/${action}` });
-    choix.replaceChildren(
-      lien("facture", "Dépense", "Entretien, pneus, assurance…", "ajouter"),
-      lien("compteur", "Kilométrage", dernier ? "Dernier : " + afficherKm(dernier.km) : "Aucun relevé", "releve"),
-      lien("calendrier", "Échéance", "Par date ou par km", "echeance"),
-      ...(v.partagee ? [lien("echange", "Remboursement", "Entre copropriétaires", "rembourser")] : []));
+  const voitures = [];
+  for (const voiture of VOITURES) {
+    const [dernier] = await lireKilometrages(voiture.id);
+    voitures.push({ voiture, dernier, photo: await lirePhotoVoiture(voiture.id) });
   }
-  remplir();
 
-  const fermer = el("button", { type: "button", className: "fermer", onclick: () => feuille.close() }, picto("fermer", 22));
-  fermer.setAttribute("aria-label", "Fermer");
-  feuille.replaceChildren(
-    el("div", { className: "tete" }, el("h2", { id: "titre-feuille" }, "Ajouter"), fermer),
-    voiture.bloc, choix);
-  feuille.showModal();
+  function montrer(titre, contenu, retour) {
+    const fermer = el("button", { type: "button", className: "fermer", onclick: () => feuille.close() }, picto("fermer", 22));
+    fermer.setAttribute("aria-label", "Fermer");
+    const entete = el("h2", { id: "titre-feuille", tabIndex: -1 }, titre);
+    const tete = el("div", { className: "tete" }, entete, fermer);
+    if (retour) {
+      const bouton = el("button", { type: "button", className: "retour", onclick: retour }, picto("gauche", 22));
+      bouton.setAttribute("aria-label", "Changer de voiture");
+      tete.prepend(bouton);
+    }
+    feuille.replaceChildren(tete, contenu);
+    if (!feuille.open) feuille.showModal();
+    entete.focus(); // le lecteur d'écran annonce la nouvelle étape
+  }
+
+  const choisirVoiture = () => montrer("Quelle voiture ?", groupe(...voitures.map((v) => ligne({
+    gauche: vignette(v.voiture, v.photo),
+    titre: v.voiture.nom,
+    droite: chevron(),
+    onclick: () => choisirAjout(v),
+  }))));
+
+  function choisirAjout({ voiture, dernier }) {
+    const lien = (nom, titre, detail, action) =>
+      ligne({ gauche: tuile(nom), titre, detail, droite: chevron(), href: `#${voiture.id}/${action}` });
+    montrer(voiture.nom, groupe(
+      lien("depense", "Dépense", "Entretien, pneus, assurance…", "ajouter"),
+      lien("kilometrage", "Kilométrage", dernier ? "Dernier : " + afficherKm(dernier.km) : "Aucun relevé", "releve"),
+      lien("echeance", "Échéance", "Par date ou par km", "echeance"),
+      ...(voiture.partagee ? [lien("remboursement", "Remboursement", "Entre copropriétaires", "rembourser")] : [])),
+      choisirVoiture);
+  }
+
+  choisirVoiture();
 }
 
 // Toucher à côté de la feuille la ferme.
@@ -169,7 +185,7 @@ async function ongletKm(voiture) {
   const releves = await lireReleves(voiture.id);
   if (!releves.length) return [el("p", { className: "vide" }, "Aucun relevé pour l'instant.")];
   return [titreGroupe("Relevés"), groupe(...releves.map((r) => ligne({
-    gauche: tuile("compteur"),
+    gauche: tuile("kilometrage"),
     titre: afficherKm(r.km),
     detail: afficherDate(r.date),
     droite: chevron(),

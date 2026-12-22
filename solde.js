@@ -41,7 +41,7 @@ async function blocSolde(voiture) {
       el("span", { className: "detail" }, titreSolde(solde, prenoms)),
       el("strong", {}, solde.debiteur ? afficherMontant(solde.centimes) : "Vous êtes quittes")),
     el("div", { className: "actions" },
-      el("a", { className: "lien", href: `#${voiture.id}/rembourser` }, picto("echange", 19), "Rembourser"),
+      el("a", { className: "lien", href: `#${voiture.id}/rembourser` }, picto("remboursement", 19), "Rembourser"),
       el("a", { className: "lien", href: `#${voiture.id}/recap` }, picto("partager", 19), "Récap GTA")));
 }
 
@@ -50,7 +50,7 @@ async function blocSolde(voiture) {
 const sensRemboursement = (r, prenoms) => `de ${prenoms[r.de]} à ${prenoms[autrePersonne(r.de)]}`;
 
 const ligneRemboursement = (voiture, r, prenoms) => ligne({
-  gauche: tuile("echange"),
+  gauche: tuile("remboursement"),
   titre: "Remboursement",
   detail: `${afficherDate(r.date).slice(0, 5)} · ${sensRemboursement(r, prenoms)}`,
   droite: el("span", { className: "montant discret" }, afficherMontant(r.centimes)),

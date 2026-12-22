@@ -88,7 +88,7 @@ async function lignesAPrevoir() {
   return urgentes
     .sort((a, b) => NIVEAUX.indexOf(a.e.etat.niveau) - NIVEAUX.indexOf(b.e.etat.niveau))
     .map(({ e, voiture }) => ligne({
-      gauche: tuile("calendrier"),
+      gauche: tuile("echeance"),
       titre: e.libelle,
       detail: voiture.nom,
       droite: texteEtat(e, e.etat.urgent),
@@ -112,7 +112,7 @@ async function ongletEcheances(voiture) {
     const age = dernier ? joursEntre(dernier.date, aujourdhui()) : null;
     if (age === null || age > JOURS_KM_ANCIEN) {
       contenu.push(groupe(ligne({
-        gauche: tuile("compteur"),
+        gauche: tuile("kilometrage"),
         titre: dernier ? `Kilométrage vieux de ${age} jours` : "Kilométrage inconnu",
         detail: "Ajoute un relevé, sinon les échéances en km ne sont pas fiables.",
         droite: chevron(),
@@ -123,7 +123,7 @@ async function ongletEcheances(voiture) {
   contenu.push(titreGroupe("À venir"), groupe(...echeances.map((e) =>
     el("div", { className: "ligne-double" },
       ligne({
-        gauche: tuile("calendrier"),
+        gauche: tuile("echeance"),
         titre: e.libelle,
         detail: el("span", {}, limites(e), el("br"), texteEtat(e, e.etat.detail)),
         href: `#${voiture.id}/echeance/${e.id}`,

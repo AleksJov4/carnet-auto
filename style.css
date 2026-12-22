@@ -195,8 +195,10 @@ nav.segments { margin-top: 28px; }
   color: var(--texte);
 }
 #feuille::backdrop { background: rgb(0 0 0 / 0.55); }
-#feuille .segments { margin-bottom: 18px; }
 .tete { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
 .tete h2 { margin: 0; color: var(--texte); font-size: 21px; }
-.fermer { display: grid; place-items: center; width: 44px; height: 44px; margin-right: -10px; color: var(--discret); }
+.fermer, .retour { display: grid; place-items: center; width: 44px; height: 44px; margin-right: -10px; color: var(--discret); }
+.retour { margin: 0 2px 0 -14px; color: var(--bleu); }
+#titre-feuille { flex: 1; outline: none; }
 .barre > .lien:last-child:not(.fort) { justify-content: flex-end; min-width: 48px; }
+.deux-tons { fill: currentColor; stroke: none; }

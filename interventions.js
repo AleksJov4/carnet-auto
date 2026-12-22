@@ -29,8 +29,8 @@ function textePayeur(i, prenoms) {
 }
 
 const PICTO_CATEGORIE = {
-  "Entretien": "goutte", "Réparation": "cle", "Pneus": "pneu",
-  "Assurance": "bouclier", "Consommables": "paquet", "Autre": "points",
+  "Entretien": "entretien", "Réparation": "reparation", "Pneus": "pneus",
+  "Assurance": "assurance", "Consommables": "consommables", "Autre": "autre",
 };
 
 const titreIntervention = (i) => i.libelle || i.categorie;
