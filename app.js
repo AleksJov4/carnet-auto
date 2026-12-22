@@ -1,40 +1,180 @@
-// Affichage des écrans principaux et relevés de kilométrage.
+// Navigation, accueil, fiche d'une voiture et relevés de kilométrage.
 
-const VERSION = "Étape 5";
+const VERSION = "Étape 6";
 const ecran = document.getElementById("ecran");
-const fenetre = document.getElementById("fenetre-km");
-const champKm = document.getElementById("km");
-const champDate = document.getElementById("date");
-const erreurKm = document.getElementById("erreur-km");
+const feuille = document.getElementById("feuille");
 
-// --- Petits outils ---
+const estInstallee = () =>
+  navigator.standalone === true ||
+  matchMedia("(display-mode: standalone)").matches;
 
-// Crée un élément HTML. Le texte est toujours inséré comme du texte simple.
-function el(balise, options = {}, ...enfants) {
-  const e = Object.assign(document.createElement(balise), options);
-  e.append(...enfants);
-  return e;
+// --- Navigation ---
+// L'adresse indique l'écran : #gta, #gta/echeances, #gta/voir/…, #sauvegarde
+
+const ONGLETS = [
+  { id: "", nom: "Dépenses", contenu: ongletDepenses, ajouter: "ajouter", ajout: "Ajouter une dépense" },
+  { id: "echeances", nom: "Échéances", contenu: ongletEcheances, ajouter: "echeance", ajout: "Ajouter une échéance" },
+  { id: "km", nom: "Km", contenu: ongletKm, ajouter: "releve", ajout: "Ajouter un relevé" },
+];
+
+function choisirEcran() {
+  const [debut, action, id] = location.hash.slice(1).split("/");
+  if (debut === "sauvegarde") return ecranSauvegarde();
+  const voiture = VOITURES.find((v) => v.id === debut);
+  if (!voiture) return ecranAccueil();
+  switch (action) {
+    case "ajouter": return ecranSaisieIntervention(voiture);
+    case "modifier": return ecranSaisieIntervention(voiture, id);
+    case "voir": return ecranIntervention(voiture, id);
+    case "echeance": return ecranSaisieEcheance(voiture, id);
+    case "fait": return ecranFait(voiture, id);
+    case "reglages": return ecranReglages(voiture);
+    case "releve": return id ? ecranDetailReleve(voiture, id) : ecranReleve(voiture);
+  }
+  if (voiture.partagee) {
+    switch (action) {
+      case "recap": return ecranRecap(voiture);
+      case "rembourser": return ecranRemboursement(voiture);
+      case "remboursement": return ecranDetailRemboursement(voiture, id);
+    }
+  }
+  return ecranVoiture(voiture, ONGLETS.find((o) => o.id === action));
 }
 
-function aujourdhui() {
-  const d = new Date();
-  const deux = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${deux(d.getMonth() + 1)}-${deux(d.getDate())}`;
+let dernierAffichage = 0;
+
+async function afficher() {
+  const numero = ++dernierAffichage;
+  let contenu;
+  try {
+    contenu = await choisirEcran();
+  } catch (erreur) {
+    console.error(erreur);
+    contenu = [el("p", { className: "vide" },
+      "Impossible de lire les données sur cet appareil. Ferme l'app puis rouvre-la.")];
+  }
+  // Si on a changé d'écran entre-temps, celui-ci n'est plus le bon.
+  if (numero === dernierAffichage) ecran.replaceChildren(...contenu);
 }
 
-const afficherKm = (km) => km.toLocaleString("fr-FR") + " km";
+const boutonAjouter = (options) => {
+  const bouton = el(options.href ? "a" : "button", { className: "ajouter", ...options }, picto("plus", 22), "Ajouter");
+  if (options.description) bouton.setAttribute("aria-label", options.description);
+  return bouton;
+};
 
-function afficherDate(date) {
-  const [a, m, j] = date.split("-");
-  return `${j}/${m}/${a}`;
+// --- Accueil ---
+
+async function ecranAccueil() {
+  const voitures = [];
+  for (const voiture of VOITURES) {
+    const [dernier] = await lireKilometrages(voiture.id);
+    voitures.push(ligne({
+      gauche: vignette(voiture, await lirePhotoVoiture(voiture.id)),
+      titre: voiture.nom,
+      detail: dernier ? `${afficherKm(dernier.km)} au ${afficherDate(dernier.date)}` : "Aucun kilométrage",
+      droite: chevron(),
+      href: "#" + voiture.id,
+    }));
+  }
+  const aPrevoir = await lignesAPrevoir();
+
+  return [
+    el("h1", { className: "accueil" }, "Mes voitures"),
+    ...(estInstallee() ? [] : [
+      el("p", { className: "avis" },
+        "Tu es dans le navigateur. Ajoute l'app à l'écran d'accueil et saisis tes données uniquement depuis son icône : les deux ne partagent pas leurs données."),
+    ]),
+    titreGroupe("À prévoir"),
+    groupe(...(aPrevoir.length ? aPrevoir : [ligne({ gauche: tuile("coche"), titre: "Rien d'urgent" })])),
+    titreGroupe("Garage"),
+    groupe(...voitures),
+    titreGroupe("Données"),
+    groupe(ligne({
+      gauche: tuile("sauvegarde"), titre: "Sauvegarde", detail: texteDernierExport(),
+      droite: chevron(), href: "#sauvegarde",
+    })),
+    el("p", { className: "version" }, VERSION),
+    boutonAjouter({ type: "button", onclick: ouvrirFeuille }),
+  ];
 }
 
-// Accepte « 185000 », « 185 000 » et « 185.000 ». Renvoie null sinon.
-function lireKm(texte) {
-  const t = texte.trim();
-  if (!/^(\d+|\d{1,3}([\s.]\d{3})+)$/.test(t)) return null;
-  const km = Number(t.replace(/[\s.]/g, ""));
-  return km <= KM_MAX ? km : null;
+// Feuille « Ajouter » : quelle voiture, puis quoi.
+async function ouvrirFeuille() {
+  const kilometrages = {};
+  for (const v of VOITURES) [kilometrages[v.id]] = await lireKilometrages(v.id);
+
+  const choix = groupe();
+  const voiture = segments("voiture", VOITURES.map((v) => [v.id, v.nom]), VOITURES[0].id, remplir);
+  voiture.bloc.setAttribute("aria-label", "Voiture");
+  function remplir() {
+    const v = VOITURES.find((x) => x.id === voiture.valeur());
+    const dernier = kilometrages[v.id];
+    const lien = (nom, titre, detail, action) =>
+      ligne({ gauche: tuile(nom), titre, detail, droite: chevron(), href: `#${v.id}/${action}` });
+    choix.replaceChildren(
+      lien("facture", "Dépense", "Entretien, pneus, assurance…", "ajouter"),
+      lien("compteur", "Kilométrage", dernier ? "Dernier : " + afficherKm(dernier.km) : "Aucun relevé", "releve"),
+      lien("calendrier", "Échéance", "Par date ou par km", "echeance"),
+      ...(v.partagee ? [lien("echange", "Remboursement", "Entre copropriétaires", "rembourser")] : []));
+  }
+  remplir();
+
+  const fermer = el("button", { type: "button", className: "fermer", onclick: () => feuille.close() }, picto("fermer", 22));
+  fermer.setAttribute("aria-label", "Fermer");
+  feuille.replaceChildren(
+    el("div", { className: "tete" }, el("h2", { id: "titre-feuille" }, "Ajouter"), fermer),
+    voiture.bloc, choix);
+  feuille.showModal();
+}
+
+// Toucher à côté de la feuille la ferme.
+feuille.onclick = (evenement) => { if (evenement.target === feuille) feuille.close(); };
+
+// --- Fiche d'une voiture ---
+
+async function ecranVoiture(voiture, onglet = ONGLETS[0]) {
+  const [dernier] = await lireKilometrages(voiture.id);
+
+  const reglages = el("a", { className: "lien", href: `#${voiture.id}/reglages` }, picto("points", 24));
+  reglages.setAttribute("aria-label", "Réglages de la voiture");
+
+  const onglets = el("nav", { className: "segments" }, ...ONGLETS.map((o) => {
+    const lien = el("a", { href: `#${voiture.id}${o.id && "/" + o.id}` }, el("span", {}, o.nom));
+    if (o === onglet) lien.setAttribute("aria-current", "page");
+    // Sans nouvelle étape dans l'historique : « retour » ramène à l'accueil.
+    lien.onclick = (evenement) => { evenement.preventDefault(); location.replace(lien.href); };
+    return lien;
+  }));
+  onglets.setAttribute("aria-label", "Rubriques");
+
+  return [
+    barre("#", "Voitures", reglages),
+    el("header", { className: "voiture" },
+      vignette(voiture, await lirePhotoVoiture(voiture.id)),
+      el("div", {},
+        el("h1", {}, voiture.nom),
+        el("p", { className: "detail" },
+          dernier ? `${afficherKm(dernier.km)} au ${afficherDate(dernier.date)}` : "Aucun kilométrage"))),
+    ...(voiture.partagee ? [await blocSolde(voiture)] : []),
+    onglets,
+    ...await onglet.contenu(voiture),
+    boutonAjouter({ href: `#${voiture.id}/${onglet.ajouter}`, description: onglet.ajout }),
+  ];
+}
+
+// --- Relevés de kilométrage ---
+
+async function ongletKm(voiture) {
+  const releves = await lireReleves(voiture.id);
+  if (!releves.length) return [el("p", { className: "vide" }, "Aucun relevé pour l'instant.")];
+  return [titreGroupe("Relevés"), groupe(...releves.map((r) => ligne({
+    gauche: tuile("compteur"),
+    titre: afficherKm(r.km),
+    detail: afficherDate(r.date),
+    droite: chevron(),
+    href: `#${voiture.id}/releve/${r.id}`,
+  })))];
 }
 
 // Un compteur ne recule pas : demande confirmation si la saisie contredit
@@ -48,176 +188,48 @@ function confirmerKm(connus, date, km) {
   );
 }
 
-const estInstallee = () =>
-  navigator.standalone === true ||
-  matchMedia("(display-mode: standalone)").matches;
-
-// --- Écrans ---
-// L'adresse indique l'écran : #gta, #gta/ajouter, #gta/voir/…, #sauvegarde
-
-const adresse = () => location.hash.slice(1).split("/");
-const voitureCourante = () => VOITURES.find((v) => v.id === adresse()[0]);
-
-function choisirEcran() {
-  const [debut, action, id] = adresse();
-  const voiture = voitureCourante();
-  if (debut === "sauvegarde") return ecranSauvegarde();
-  if (!voiture) return ecranAccueil();
-  if (action === "ajouter") return ecranSaisieIntervention(voiture);
-  if (action === "modifier") return ecranSaisieIntervention(voiture, id);
-  if (action === "voir") return ecranIntervention(voiture, id);
-  if (action === "prenoms" && voiture.partagee) return ecranPrenoms(voiture);
-  if (action === "echeance") return ecranSaisieEcheance(voiture, id);
-  if (action === "fait") return ecranFait(voiture, id);
-  if (action === "recap" && voiture.partagee) return ecranRecap(voiture);
-  if (action === "rembourser" && voiture.partagee) return ecranRemboursement(voiture);
-  return ecranVoiture(voiture);
+async function ecranReleve(voiture) {
+  const connus = await lireKilometrages(voiture.id);
+  const km = el("input", { id: "km", inputMode: "numeric", autocomplete: "off", placeholder: "0" });
+  const date = el("input", { id: "date", type: "date", max: aujourdhui(), value: aujourdhui() });
+  return ecranSaisie({
+    voiture,
+    titre: "Kilométrage",
+    retour: `#${voiture.id}/km`,
+    contenu: [
+      el("label", { className: "grand-montant" },
+        el("span", { className: "detail" }, "Au compteur"), el("span", {}, km, "km")),
+      titreGroupe("Détails"),
+      groupe(ligneChamp("Date", date)),
+      ...(connus.length ? [remarque(`Dernier connu : ${afficherKm(connus[0].km)} au ${afficherDate(connus[0].date)}.`)] : []),
+    ],
+    verifier: () =>
+      lireKm(km.value) === null ? "Entre un nombre entier de kilomètres, par exemple 185000."
+      : !date.value || date.value > aujourdhui() ? "Choisis une date qui n'est pas dans le futur."
+      : "",
+    enregistrer: async () =>
+      confirmerKm(connus, date.value, lireKm(km.value)) &&
+      ajouterReleve(voiture.id, date.value, lireKm(km.value)),
+  }).ecran;
 }
 
-let dernierAffichage = 0;
-
-async function afficher() {
-  const numero = ++dernierAffichage;
-  let contenu;
-  try {
-    contenu = await choisirEcran();
-  } catch (erreur) {
-    console.error(erreur);
-    contenu = [el("p", { className: "erreur" },
-      "Impossible de lire les données sur cet appareil. Ferme l'app puis rouvre-la.")];
-  }
-  // Si on a changé d'écran entre-temps, celui-ci n'est plus le bon.
-  if (numero === dernierAffichage) ecran.replaceChildren(...contenu);
+async function ecranDetailReleve(voiture, id) {
+  const r = await lireReleve(id);
+  if (!r) return ecranVoiture(voiture);
+  return ecranDetail({
+    voiture,
+    retour: `#${voiture.id}/km`,
+    titre: "Relevé",
+    lignes: [["Kilométrage", afficherKm(r.km)], ["Date", afficherDate(r.date)]],
+    question: `Supprimer le relevé de ${afficherKm(r.km)} ?`,
+    supprimer: () => supprimerReleve(r.id),
+  });
 }
-
-async function ecranAccueil() {
-  const contenu = [el("h1", {}, "Carnet auto")];
-
-  if (!estInstallee()) {
-    contenu.push(
-      el("p", { className: "avis" },
-        "Tu es dans le navigateur. Ajoute l'app à l'écran d'accueil et saisis tes données uniquement depuis son icône : les deux ne partagent pas leurs données.")
-    );
-  }
-
-  for (const voiture of VOITURES) {
-    const [dernier] = await lireKilometrages(voiture.id);
-    contenu.push(
-      el("a", { className: "carte", href: "#" + voiture.id },
-        el("span", { className: "nom" }, voiture.nom),
-        el("span", { className: "note" }, voiture.note),
-        el("span", { className: "km" }, dernier ? afficherKm(dernier.km) : "Aucun relevé"),
-        el("span", { className: "note" }, dernier ? "Au " + afficherDate(dernier.date) : ""),
-        await alerteEcheances(voiture.id) ?? ""
-      )
-    );
-  }
-
-  contenu.push(
-    el("a", { className: "ligne", href: "#sauvegarde" },
-      el("span", {}, "Sauvegarde"),
-      el("span", { className: "note" }, texteDernierExport())),
-    el("p", { className: "pied" }, VERSION)
-  );
-  return contenu;
-}
-
-async function ecranVoiture(voiture) {
-  const [releves, interventions, prenoms] = [
-    await lireReleves(voiture.id), await lireInterventions(voiture.id), await lirePrenoms(),
-  ];
-  const liste = el("ul", { className: "liste" });
-
-  for (const r of releves) {
-    const supprimer = el("button", { className: "supprimer", type: "button" }, "Supprimer");
-    supprimer.setAttribute("aria-label", "Supprimer le relevé du " + afficherDate(r.date));
-    supprimer.onclick = async () => {
-      if (!confirm(`Supprimer le relevé de ${afficherKm(r.km)} ?`)) return;
-      try {
-        await supprimerReleve(r.id);
-      } catch (erreur) {
-        console.error(erreur);
-        alert("La suppression a échoué. Réessaie.");
-      }
-      afficher();
-    };
-    liste.append(
-      el("li", {},
-        el("div", {},
-          el("strong", {}, afficherKm(r.km)),
-          el("span", { className: "note" }, afficherDate(r.date))),
-        supprimer)
-    );
-  }
-
-  return [
-    el("a", { className: "retour", href: "#" }, "‹ Mes voitures"),
-    el("h1", {}, voiture.nom),
-    ...(voiture.partagee ? [
-      ...await blocSolde(voiture, interventions, prenoms),
-      el("a", { className: "ligne", href: `#${voiture.id}/prenoms` },
-        el("span", {}, "Prénoms"),
-        el("span", { className: "note" }, `${prenoms.moi} et ${prenoms.autre}`)),
-    ] : []),
-    ...await blocEcheances(voiture),
-    el("h2", {}, "Interventions"),
-    el("a", { className: "bouton large", href: `#${voiture.id}/ajouter` }, "Ajouter une intervention"),
-    listeInterventions(voiture, interventions, prenoms),
-    el("h2", {}, "Relevés de kilométrage"),
-    el("button", { type: "button", className: "large secondaire", onclick: ouvrirFenetre }, "Ajouter un relevé"),
-    releves.length ? liste : el("p", { className: "note" }, "Aucun relevé pour l'instant."),
-  ];
-}
-
-// --- Saisie d'un relevé ---
-
-function ouvrirFenetre() {
-  champKm.value = "";
-  champDate.value = aujourdhui();
-  champDate.max = aujourdhui();
-  erreurKm.textContent = "";
-  fenetre.showModal();
-  champKm.focus();
-}
-
-document.getElementById("annuler-km").onclick = () => fenetre.close();
-
-let enregistrementEnCours = false;
-
-document.getElementById("form-km").onsubmit = async (evenement) => {
-  evenement.preventDefault();
-  if (enregistrementEnCours) return; // évite un doublon si on touche deux fois
-
-  const km = lireKm(champKm.value);
-  const date = champDate.value;
-  if (km === null) {
-    erreurKm.textContent = "Entre un nombre entier de kilomètres, par exemple 185000.";
-    return;
-  }
-  if (!date || date > aujourdhui()) {
-    erreurKm.textContent = "Choisis une date qui n'est pas dans le futur.";
-    return;
-  }
-
-  enregistrementEnCours = true;
-  try {
-    const voiture = voitureCourante();
-    if (!confirmerKm(await lireKilometrages(voiture.id), date, km)) return;
-    await ajouterReleve(voiture.id, date, km);
-    fenetre.close();
-    await afficher();
-  } catch (erreur) {
-    console.error(erreur);
-    erreurKm.textContent = "L'enregistrement a échoué. Réessaie.";
-  } finally {
-    enregistrementEnCours = false;
-  }
-};
 
 // --- Démarrage ---
 
 addEventListener("hashchange", async () => {
-  if (fenetre.open) fenetre.close();
+  if (feuille.open) feuille.close();
   await afficher();
   scrollTo(0, 0);
 });

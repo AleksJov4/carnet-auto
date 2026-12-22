@@ -21,7 +21,8 @@ function ajouterMois(date, mois) {
 }
 
 // `kmActuel` vaut null si aucun kilométrage n'est connu.
-// Renvoie le niveau ("depassee", "proche" ou "ok") et le détail à afficher.
+// Renvoie le niveau ("depassee", "proche" ou "ok"), le détail complet et sa
+// partie la plus urgente.
 function etatEcheance(e, kmActuel, jour) {
   const niveaux = [];
   const details = [];
@@ -29,7 +30,7 @@ function etatEcheance(e, kmActuel, jour) {
     const reste = joursEntre(jour, e.date);
     niveaux.push(reste < 0 ? "depassee" : reste <= JOURS_AVANT ? "proche" : "ok");
     details.push(
-      reste < 0 ? `dépassée de ${compter(-reste, "jour")}`
+      reste < 0 ? `${compter(-reste, "jour")} de retard`
       : reste === 0 ? "aujourd'hui"
       : `dans ${compter(reste, "jour")}`);
   }
@@ -41,13 +42,13 @@ function etatEcheance(e, kmActuel, jour) {
       const reste = e.km - kmActuel;
       niveaux.push(reste <= 0 ? "depassee" : reste <= KM_AVANT ? "proche" : "ok");
       details.push(
-        reste < 0 ? `dépassée de ${afficherKm(-reste)}`
+        reste < 0 ? `${afficherKm(-reste)} de retard`
         : reste === 0 ? "kilométrage atteint"
         : `dans ${afficherKm(reste)}`);
     }
   }
   const niveau = ["depassee", "proche"].find((n) => niveaux.includes(n)) ?? "ok";
-  return { niveau, detail: details.join(" ou ") };
+  return { niveau, detail: details.join(" ou "), urgent: details[niveaux.indexOf(niveau)] };
 }
 
 // Échéance suivante, comptée à partir du jour et du kilométrage où c'est fait.
@@ -75,17 +76,24 @@ async function lireEcheancesTriees(voitureId) {
 
 // --- Affichage ---
 
-// Résumé pour l'accueil, ou null s'il n'y a rien à signaler.
-async function alerteEcheances(voitureId) {
-  const { echeances } = await lireEcheancesTriees(voitureId);
-  const nombre = (niveau) => echeances.filter((e) => e.etat.niveau === niveau).length;
-  const [depassees, proches] = [nombre("depassee"), nombre("proche")];
-  const s = (n) => (n > 1 ? "s" : "");
-  const textes = [];
-  if (depassees) textes.push(`${depassees} échéance${s(depassees)} dépassée${s(depassees)}`);
-  if (proches) textes.push(`${proches} échéance${s(proches)} proche${s(proches)}`);
-  if (!textes.length) return null;
-  return el("span", { className: "alerte " + (depassees ? "depassee" : "proche") }, textes.join(", "));
+const texteEtat = (e, texte) => el("span", { className: "etat " + e.etat.niveau }, texte);
+
+// Pour l'accueil : ce qui est dépassé ou proche, toutes voitures confondues.
+async function lignesAPrevoir() {
+  const urgentes = [];
+  for (const voiture of VOITURES) {
+    const { echeances } = await lireEcheancesTriees(voiture.id);
+    urgentes.push(...echeances.filter((e) => e.etat.niveau !== "ok").map((e) => ({ e, voiture })));
+  }
+  return urgentes
+    .sort((a, b) => NIVEAUX.indexOf(a.e.etat.niveau) - NIVEAUX.indexOf(b.e.etat.niveau))
+    .map(({ e, voiture }) => ligne({
+      gauche: tuile("calendrier"),
+      titre: e.libelle,
+      detail: voiture.nom,
+      droite: texteEtat(e, e.etat.urgent),
+      href: `#${voiture.id}/echeances`,
+    }));
 }
 
 function limites(e) {
@@ -95,40 +103,41 @@ function limites(e) {
   return textes.join(" ou ");
 }
 
-async function blocEcheances(voiture) {
+async function ongletEcheances(voiture) {
   const { echeances, dernier } = await lireEcheancesTriees(voiture.id);
-  const contenu = [
-    el("h2", {}, "Échéances"),
-    el("a", { className: "bouton large secondaire", href: `#${voiture.id}/echeance` }, "Ajouter une échéance"),
-  ];
+  if (!echeances.length) return [el("p", { className: "vide" }, "Aucune échéance pour l'instant.")];
 
+  const contenu = [];
   if (echeances.some((e) => e.km !== null)) {
     const age = dernier ? joursEntre(dernier.date, aujourdhui()) : null;
     if (age === null || age > JOURS_KM_ANCIEN) {
-      contenu.push(el("p", { className: "avis" },
-        (dernier ? `Dernier kilométrage connu il y a ${age} jours. ` : "Aucun kilométrage connu. ") +
-        "Ajoute un relevé, sinon les échéances en km ne sont pas fiables."));
+      contenu.push(groupe(ligne({
+        gauche: tuile("compteur"),
+        titre: dernier ? `Kilométrage vieux de ${age} jours` : "Kilométrage inconnu",
+        detail: "Ajoute un relevé, sinon les échéances en km ne sont pas fiables.",
+        droite: chevron(),
+        href: `#${voiture.id}/releve`,
+      })));
     }
   }
-
-  contenu.push(echeances.length
-    ? el("ul", { className: "liste" }, ...echeances.map((e) =>
-      el("li", {},
-        el("a", { className: "echeance", href: `#${voiture.id}/echeance/${e.id}` },
-          el("strong", {}, e.libelle),
-          el("span", { className: "note" }, limites(e)),
-          el("span", { className: "alerte " + e.etat.niveau }, e.etat.detail)),
-        el("a", { className: "fait", href: `#${voiture.id}/fait/${e.id}` }, "Fait"))))
-    : el("p", { className: "note" }, "Aucune échéance pour l'instant."));
+  contenu.push(titreGroupe("À venir"), groupe(...echeances.map((e) =>
+    el("div", { className: "ligne-double" },
+      ligne({
+        gauche: tuile("calendrier"),
+        titre: e.libelle,
+        detail: el("span", {}, limites(e), el("br"), texteEtat(e, e.etat.detail)),
+        href: `#${voiture.id}/echeance/${e.id}`,
+      }),
+      el("a", { className: "pilule", href: `#${voiture.id}/fait/${e.id}` }, picto("coche", 17), "Fait")))));
   return contenu;
 }
 
 // --- Saisie ---
 
 // Lit un champ facultatif : null s'il est vide, undefined s'il est incorrect.
-function lireFacultatif(champTexte, lire) {
-  if (champTexte.value.trim() === "") return null;
-  return lire(champTexte.value) ?? undefined;
+function lireFacultatif(controle, lire) {
+  if (controle.value.trim() === "") return null;
+  return lire(controle.value) ?? undefined;
 }
 
 function lireMois(texte) {
@@ -139,84 +148,64 @@ function lireMois(texte) {
 async function ecranSaisieEcheance(voiture, id) {
   const ancienne = id ? await lireEcheance(id) : null;
   if (id && !ancienne) return ecranVoiture(voiture);
-  const retour = "#" + voiture.id;
+  const retour = `#${voiture.id}/echeances`;
 
-  const libelle = el("input", { maxLength: 60, autocomplete: "off", placeholder: "ex. Contrôle technique", value: ancienne?.libelle ?? "" });
-  const date = el("input", { type: "date", value: ancienne?.date ?? "" });
-  const km = el("input", { inputMode: "numeric", autocomplete: "off", placeholder: "ex. 200 000", value: ancienne?.km ?? "" });
-  const mois = el("input", { inputMode: "numeric", autocomplete: "off", placeholder: "nombre de mois", value: ancienne?.repeterMois ?? "" });
-  const kmRepetes = el("input", { inputMode: "numeric", autocomplete: "off", placeholder: "nombre de km", value: ancienne?.repeterKm ?? "" });
-  const erreur = el("p", { className: "erreur" });
-  erreur.setAttribute("role", "alert");
-  const enregistrer = el("button", { type: "submit" }, "Enregistrer");
+  const libelle = el("input", { id: "libelle", maxLength: 60, autocomplete: "off", placeholder: "ex. Contrôle technique", value: ancienne?.libelle ?? "" });
+  const date = el("input", { id: "date", type: "date", value: ancienne?.date ?? "" });
+  const km = el("input", { id: "km", inputMode: "numeric", autocomplete: "off", placeholder: "ex. 200 000", value: ancienne?.km ?? "" });
+  const mois = el("input", { id: "mois", inputMode: "numeric", autocomplete: "off", placeholder: "jamais", value: ancienne?.repeterMois ?? "" });
+  const kmRepetes = el("input", { id: "km-repetes", inputMode: "numeric", autocomplete: "off", placeholder: "jamais", value: ancienne?.repeterKm ?? "" });
 
-  const formulaire = el("form", { noValidate: true },
-    champ("Quoi ?", libelle),
-    el("h2", {}, "Prochaine fois"),
-    el("p", { className: "note" }, "Remplis la date, le kilométrage, ou les deux. Avec les deux, c'est le premier atteint qui compte."),
-    champ("Date limite", date),
-    champ("Kilométrage limite", km),
-    el("h2", {}, "Ensuite (facultatif)"),
-    el("p", { className: "note" }, "Pour que l'app calcule la fois suivante quand tu touches « Fait ». Prends les intervalles dans le carnet du constructeur."),
-    champ("Tous les… mois", mois),
-    champ("Tous les… km", kmRepetes),
-    erreur,
-    el("div", { className: "boutons" },
-      el("a", { className: "bouton secondaire", href: retour }, "Annuler"), enregistrer));
+  const lire = () => ({
+    id: id ?? crypto.randomUUID(),
+    voitureId: voiture.id,
+    libelle: libelle.value.trim(),
+    date: date.value || null,
+    km: lireFacultatif(km, lireKm),
+    repeterMois: lireFacultatif(mois, lireMois),
+    repeterKm: lireFacultatif(kmRepetes, lireKm),
+  });
 
-  formulaire.onsubmit = async (evenement) => {
-    evenement.preventDefault();
-    if (enregistrer.disabled) return; // évite un doublon si on touche deux fois
-    const echeance = {
-      id: id ?? crypto.randomUUID(),
-      voitureId: voiture.id,
-      libelle: libelle.value.trim(),
-      date: date.value || null,
-      km: lireFacultatif(km, lireKm),
-      repeterMois: lireFacultatif(mois, lireMois),
-      repeterKm: lireFacultatif(kmRepetes, lireKm),
-    };
-    const probleme =
-      !echeance.libelle ? "Donne un nom à l'échéance."
-      : echeance.km === undefined ? "Entre un kilométrage limite entier, par exemple 200000."
-      : echeance.date === null && echeance.km === null ? "Remplis une date limite, un kilométrage limite, ou les deux."
-      : echeance.repeterMois === undefined ? `Entre un nombre de mois entre 1 et ${MOIS_MAX}.`
-      : echeance.repeterKm === undefined || echeance.repeterKm === 0 ? "Entre un nombre entier de kilomètres pour la répétition."
-      : echeance.repeterMois !== null && echeance.date === null ? "Pour répéter en mois, remplis aussi la date limite."
-      : echeance.repeterKm !== null && echeance.km === null ? "Pour répéter en km, remplis aussi le kilométrage limite."
-      : "";
-    erreur.textContent = probleme;
-    if (probleme) return;
-
-    enregistrer.disabled = true;
-    try {
-      await enregistrerEcheance(echeance);
-      location.replace(retour);
-    } catch (e) {
-      console.error(e);
-      erreur.textContent = "L'enregistrement a échoué. Réessaie.";
-      enregistrer.disabled = false;
-    }
-  };
-
-  const supprimer = el("button", { type: "button", className: "large secondaire danger espace" }, "Supprimer l'échéance");
-  supprimer.onclick = async () => {
+  const supprimer = async () => {
     if (!confirm(`Supprimer l'échéance « ${ancienne.libelle} » ?`)) return;
     try {
       await supprimerEcheance(id);
       location.replace(retour);
     } catch (e) {
       console.error(e);
-      erreur.textContent = "La suppression a échoué. Réessaie.";
+      saisie.erreur.textContent = "La suppression a échoué. Réessaie.";
     }
   };
 
-  return [
-    el("a", { className: "retour", href: retour }, "‹ Annuler"),
-    el("h1", {}, ancienne ? "Modifier l'échéance" : "Nouvelle échéance"),
-    formulaire,
-    ...(ancienne ? [supprimer] : []),
-  ];
+  const saisie = ecranSaisie({
+    voiture,
+    titre: ancienne ? "Modifier" : "Échéance",
+    retour,
+    contenu: [
+      titreGroupe("Quoi ?"),
+      groupe(ligneChamp("Nom", libelle)),
+      titreGroupe("Prochaine fois"),
+      groupe(ligneChamp("Date limite", date), ligneChamp("Km limite", km)),
+      remarque("Remplis l'un ou l'autre, ou les deux. Avec les deux, c'est le premier atteint qui compte."),
+      titreGroupe("Répéter"),
+      groupe(ligneChamp("Tous les… mois", mois), ligneChamp("Tous les… km", kmRepetes)),
+      remarque("Facultatif. L'app calcule la fois suivante quand tu touches « Fait ». Prends les intervalles dans le carnet du constructeur."),
+      ...(ancienne ? [el("div", { className: "groupe a-part" }, ligneAction("corbeille", "Supprimer l'échéance", supprimer, true))] : []),
+    ],
+    verifier() {
+      const e = lire();
+      return !e.libelle ? "Donne un nom à l'échéance."
+        : e.km === undefined ? "Entre un kilométrage limite entier, par exemple 200000."
+        : e.date === null && e.km === null ? "Remplis une date limite, un kilométrage limite, ou les deux."
+        : e.repeterMois === undefined ? `Entre un nombre de mois entre 1 et ${MOIS_MAX}.`
+        : e.repeterKm === undefined || e.repeterKm === 0 ? "Entre un nombre entier de kilomètres pour la répétition."
+        : e.repeterMois !== null && e.date === null ? "Pour répéter en mois, remplis aussi la date limite."
+        : e.repeterKm !== null && e.km === null ? "Pour répéter en km, remplis aussi le kilométrage limite."
+        : "";
+    },
+    enregistrer: () => enregistrerEcheance(lire()),
+  });
+  return saisie.ecran;
 }
 
 // --- Échéance faite ---
@@ -225,15 +214,11 @@ async function ecranFait(voiture, id) {
   const e = await lireEcheance(id);
   if (!e) return ecranVoiture(voiture);
   const [dernier] = await lireKilometrages(voiture.id);
-  const retour = "#" + voiture.id;
 
-  const date = el("input", { type: "date", max: aujourdhui(), value: aujourdhui() });
-  const km = el("input", { inputMode: "numeric", autocomplete: "off", placeholder: "ex. 185 000", value: dernier?.km ?? "" });
+  const date = el("input", { id: "date", type: "date", max: aujourdhui(), value: aujourdhui() });
+  const km = el("input", { id: "km", inputMode: "numeric", autocomplete: "off", placeholder: "ex. 185 000", value: dernier?.km ?? "" });
   const suite = el("p", { className: "message" });
   suite.setAttribute("role", "status");
-  const erreur = el("p", { className: "erreur" });
-  erreur.setAttribute("role", "alert");
-  const valider = el("button", { type: "submit" }, "C'est fait");
 
   // Renvoie l'échéance suivante, ou un texte d'erreur.
   function preparer() {
@@ -253,35 +238,20 @@ async function ecranFait(voiture, id) {
   date.oninput = km.oninput = afficherSuite;
   afficherSuite();
 
-  const formulaire = el("form", { noValidate: true },
-    champ("Fait le", date),
-    ...(e.repeterKm !== null ? [champ("Kilométrage à ce moment-là", km)] : []),
-    suite, erreur,
-    el("div", { className: "boutons" },
-      el("a", { className: "bouton secondaire", href: retour }, "Annuler"), valider));
-
-  formulaire.onsubmit = async (evenement) => {
-    evenement.preventDefault();
-    if (valider.disabled) return; // évite un doublon si on touche deux fois
-    const suivante = preparer();
-    erreur.textContent = typeof suivante === "string" ? suivante : "";
-    if (erreur.textContent) return;
-
-    valider.disabled = true;
-    try {
-      await (seRepete(e) ? enregistrerEcheance(suivante) : supprimerEcheance(id));
-      location.replace(retour);
-    } catch (e2) {
-      console.error(e2);
-      erreur.textContent = "L'enregistrement a échoué. Réessaie.";
-      valider.disabled = false;
-    }
-  };
-
-  return [
-    el("a", { className: "retour", href: retour }, "‹ Annuler"),
-    el("h1", {}, e.libelle),
-    el("p", {}, "Ceci met seulement l'échéance à jour. Si tu as payé quelque chose, ajoute aussi l'intervention avec sa facture."),
-    formulaire,
-  ];
+  return ecranSaisie({
+    voiture,
+    titre: e.libelle,
+    retour: `#${voiture.id}/echeances`,
+    contenu: [
+      titreGroupe("C'est fait"),
+      groupe(ligneChamp("Date", date), ...(e.repeterKm !== null ? [ligneChamp("Kilométrage", km)] : [])),
+      suite,
+      remarque("Ceci met seulement l'échéance à jour. Si tu as payé quelque chose, ajoute aussi la dépense avec sa facture."),
+    ],
+    verifier() {
+      const suivante = preparer();
+      return typeof suivante === "string" ? suivante : "";
+    },
+    enregistrer: () => (seRepete(e) ? enregistrerEcheance(preparer()) : supprimerEcheance(id)),
+  }).ecran;
 }

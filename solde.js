@@ -24,113 +24,92 @@ function calculerSolde(interventions, remboursements) {
   };
 }
 
-function phraseSolde(solde, prenoms) {
-  if (!solde.debiteur) return "Vous êtes quittes";
-  const montant = afficherMontant(solde.centimes);
-  return solde.debiteur === "autre"
-    ? `${prenoms.autre} te doit ${montant}`
-    : `Tu dois ${montant} à ${prenoms.autre}`;
-}
-
-// --- Bloc affiché sur la page de la voiture ---
-
-async function blocSolde(voiture, interventions, prenoms) {
-  const remboursements = await lireRemboursements(voiture.id);
-  const solde = calculerSolde(interventions, remboursements);
-  return [
-    el("div", { className: "carte" },
-      el("span", { className: "note" }, "Solde des frais partagés"),
-      el("span", { className: "solde" }, phraseSolde(solde, prenoms))),
-    el("a", { className: "bouton large", href: `#${voiture.id}/recap` }, "Récap GTA"),
-    el("a", { className: "bouton large secondaire", href: `#${voiture.id}/rembourser` }, "Noter un remboursement"),
-    ...(remboursements.length ? [
-      el("h2", {}, "Remboursements"),
-      el("ul", { className: "liste" }, ...remboursements.map((r) => ligneRemboursement(r, prenoms))),
-    ] : []),
-  ];
-}
-
 const autrePersonne = (qui) => (qui === "moi" ? "autre" : "moi");
 
-function ligneRemboursement(r, prenoms) {
-  const supprimer = el("button", { type: "button", className: "supprimer" }, "Supprimer");
-  supprimer.setAttribute("aria-label", "Supprimer le remboursement du " + afficherDate(r.date));
-  supprimer.onclick = async () => {
-    if (!confirm(`Supprimer le remboursement de ${afficherMontant(r.centimes)} ?`)) return;
-    try {
-      await supprimerRemboursement(r.id);
-    } catch (erreur) {
-      console.error(erreur);
-      alert("La suppression a échoué. Réessaie.");
-    }
-    afficher();
-  };
-  return el("li", {},
-    el("div", {},
-      el("strong", {}, afficherMontant(r.centimes)),
-      el("span", { className: "note" },
-        `${afficherDate(r.date)} · de ${prenoms[r.de]} à ${prenoms[autrePersonne(r.de)]}`)),
-    supprimer);
+function titreSolde(solde, prenoms) {
+  if (!solde.debiteur) return `Solde avec ${prenoms.autre}`;
+  return solde.debiteur === "autre" ? `${prenoms.autre} te doit` : `Tu dois à ${prenoms.autre}`;
 }
 
-// --- Saisie d'un remboursement ---
+// --- Bloc affiché en haut de la fiche ---
+
+async function blocSolde(voiture) {
+  const prenoms = await lirePrenoms();
+  const solde = calculerSolde(await lireInterventions(voiture.id), await lireRemboursements(voiture.id));
+  return groupe(
+    el("div", { className: "solde" },
+      el("span", { className: "detail" }, titreSolde(solde, prenoms)),
+      el("strong", {}, solde.debiteur ? afficherMontant(solde.centimes) : "Vous êtes quittes")),
+    el("div", { className: "actions" },
+      el("a", { className: "lien", href: `#${voiture.id}/rembourser` }, picto("echange", 19), "Rembourser"),
+      el("a", { className: "lien", href: `#${voiture.id}/recap` }, picto("partager", 19), "Récap GTA")));
+}
+
+// --- Remboursements ---
+
+const sensRemboursement = (r, prenoms) => `de ${prenoms[r.de]} à ${prenoms[autrePersonne(r.de)]}`;
+
+const ligneRemboursement = (voiture, r, prenoms) => ligne({
+  gauche: tuile("echange"),
+  titre: "Remboursement",
+  detail: `${afficherDate(r.date).slice(0, 5)} · ${sensRemboursement(r, prenoms)}`,
+  droite: el("span", { className: "montant discret" }, afficherMontant(r.centimes)),
+  href: `#${voiture.id}/remboursement/${r.id}`,
+});
+
+async function ecranDetailRemboursement(voiture, id) {
+  const r = await lireRemboursement(id);
+  if (!r) return ecranVoiture(voiture);
+  const prenoms = await lirePrenoms();
+  return ecranDetail({
+    voiture,
+    retour: "#" + voiture.id,
+    titre: "Remboursement",
+    lignes: [
+      ["Montant", afficherMontant(r.centimes)],
+      ["Date", afficherDate(r.date)],
+      ["De", prenoms[r.de]],
+      ["À", prenoms[autrePersonne(r.de)]],
+    ],
+    question: `Supprimer le remboursement de ${afficherMontant(r.centimes)} ?`,
+    supprimer: () => supprimerRemboursement(r.id),
+  });
+}
 
 async function ecranRemboursement(voiture) {
   const prenoms = await lirePrenoms();
   const solde = calculerSolde(await lireInterventions(voiture.id), await lireRemboursements(voiture.id));
-  const retour = "#" + voiture.id;
 
-  const qui = ["moi", "autre"].map((p) =>
-    el("input", { type: "radio", name: "de", value: p, checked: solde.debiteur === p }));
   const montant = el("input", {
-    inputMode: "decimal", autocomplete: "off", placeholder: "ex. 200",
+    id: "montant", inputMode: "decimal", autocomplete: "off", placeholder: "0,00",
     value: solde.debiteur ? (solde.centimes / 100).toFixed(2).replace(".", ",") : "",
   });
-  const date = el("input", { type: "date", max: aujourdhui(), value: aujourdhui() });
-  const erreur = el("p", { className: "erreur" });
-  erreur.setAttribute("role", "alert");
-  const enregistrer = el("button", { type: "submit" }, "Enregistrer");
+  const date = el("input", { id: "date", type: "date", max: aujourdhui(), value: aujourdhui() });
+  const de = segments("de", [["moi", prenoms.moi], ["autre", prenoms.autre]], solde.debiteur);
+  de.bloc.setAttribute("aria-label", "Qui a donné l'argent ?");
 
-  const formulaire = el("form", { noValidate: true },
-    el("fieldset", {}, el("legend", {}, "Qui a donné l'argent ?"),
-      ...qui.map((p) => el("label", { className: "choix" }, p, prenoms[p.value]))),
-    champ("Montant en euros", montant),
-    champ("Date", date),
-    erreur,
-    el("div", { className: "boutons" },
-      el("a", { className: "bouton secondaire", href: retour }, "Annuler"), enregistrer));
-
-  formulaire.onsubmit = async (evenement) => {
-    evenement.preventDefault();
-    if (enregistrer.disabled) return; // évite un doublon si on touche deux fois
-    const de = qui.find((p) => p.checked)?.value;
-    const centimes = lireMontant(montant.value);
-    const probleme =
-      !de ? "Choisis qui a donné l'argent."
-      : !centimes ? "Entre un montant en euros, par exemple 200."
+  return ecranSaisie({
+    voiture,
+    titre: "Remboursement",
+    retour: "#" + voiture.id,
+    contenu: [
+      el("label", { className: "grand-montant" },
+        el("span", { className: "detail" }, "Montant"), el("span", {}, montant, "€")),
+      titreGroupe("Qui a donné l'argent ?"),
+      de.bloc,
+      titreGroupe("Détails"),
+      groupe(ligneChamp("Date", date)),
+      remarque("L'argent que l'un de vous a donné à l'autre pour rembourser sa part. Ce n'est pas une nouvelle dépense : ça fait seulement baisser la dette."),
+    ],
+    verifier: () =>
+      !lireMontant(montant.value) ? "Entre un montant en euros, par exemple 200."
+      : !de.valeur() ? "Choisis qui a donné l'argent."
       : !date.value || date.value > aujourdhui() ? "Choisis une date qui n'est pas dans le futur."
-      : "";
-    erreur.textContent = probleme;
-    if (probleme) return;
-
-    enregistrer.disabled = true;
-    try {
-      await ajouterRemboursement({ voitureId: voiture.id, date: date.value, centimes, de });
-      location.replace(retour);
-    } catch (e) {
-      console.error(e);
-      erreur.textContent = "L'enregistrement a échoué. Réessaie.";
-      enregistrer.disabled = false;
-    }
-  };
-
-  return [
-    el("a", { className: "retour", href: retour }, "‹ Annuler"),
-    el("h1", {}, "Remboursement"),
-    el("p", {}, `L'argent que l'un de vous a donné à l'autre pour rembourser sa part, par virement ou en espèces. Ce n'est pas une nouvelle dépense : ça fait seulement baisser la dette.`),
-    el("p", { className: "note" }, "En ce moment : " + phraseSolde(solde, prenoms) + "."),
-    formulaire,
-  ];
+      : "",
+    enregistrer: () => ajouterRemboursement({
+      voitureId: voiture.id, date: date.value, centimes: lireMontant(montant.value), de: de.valeur(),
+    }),
+  }).ecran;
 }
 
 // --- Récap ---
@@ -176,8 +155,7 @@ async function ecranRecap(voiture) {
   const message = el("p", { className: "message" });
   message.setAttribute("role", "status");
 
-  const copier = el("button", { type: "button", className: "large secondaire" }, "Copier le texte");
-  copier.onclick = async () => {
+  const copier = async () => {
     try {
       await navigator.clipboard.writeText(texte);
       message.textContent = "Texte copié.";
@@ -186,10 +164,7 @@ async function ecranRecap(voiture) {
       message.textContent = "La copie a échoué. Sélectionne le texte à la main.";
     }
   };
-
-  const partager = el("button", { type: "button", className: "large" }, "Partager");
-  partager.hidden = !navigator.share;
-  partager.onclick = async () => {
+  const partager = async () => {
     try {
       await navigator.share({ text: texte });
     } catch (erreur) {
@@ -200,13 +175,13 @@ async function ecranRecap(voiture) {
   };
 
   return [
-    el("a", { className: "retour", href: "#" + voiture.id }, "‹ " + voiture.nom),
+    barre("#" + voiture.id, voiture.nom),
     el("h1", {}, "Récap GTA"),
-    ...(prenoms.complets ? [] : [
-      el("a", { className: "avis bloc", href: `#${voiture.id}/prenoms` },
-        "Il manque un prénom : touche ici pour le saisir, sinon le récap sera difficile à comprendre."),
-    ]),
-    el("pre", { className: "recap" }, texte),
-    partager, copier, message,
+    ...(prenoms.complets ? [] : [groupe(ligneAction("personnes", "Saisir les prénoms pour un récap plus clair", `#${voiture.id}/reglages`))]),
+    el("pre", { className: "groupe recap" }, texte),
+    groupe(
+      ...(navigator.share ? [ligneAction("partager", "Partager", partager)] : []),
+      ligneAction("copier", "Copier le texte", copier)),
+    message,
   ];
 }

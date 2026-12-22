@@ -5,9 +5,10 @@ const CLE_MODIFIE = "carnet-entretien-modifie";
 
 // Format 1 : relevés seuls. Format 2 : + interventions, photos et prénoms.
 // Format 3 : + remboursements. Format 4 : + échéances.
+// Format 5 : + photo de chaque voiture, parmi les photos.
 // À augmenter quand le contenu du fichier change, en gardant la lecture
 // des anciens formats.
-const FORMAT_SAUVEGARDE = 4;
+const FORMAT_SAUVEGARDE = 5;
 
 // --- Création du fichier ---
 
@@ -144,12 +145,14 @@ function lireSauvegarde(texte) {
     !echeances.every(echeanceValide) || photos.includes(null)
   ) throw incorrecte;
 
-  // Chaque photo appartient à une seule intervention, et aucune ne manque.
+  // Chaque photo de facture appartient à une seule intervention, et aucune ne
+  // manque. Les photos des voitures sont facultatives.
   const attendues = interventions.flatMap((i) => i.photos);
   const presentes = new Set(photos.map((p) => p.id));
+  const photosVoitures = VOITURES.filter((v) => presentes.has(idPhotoVoiture(v.id))).length;
   if (
     ![releves, interventions, reglages, remboursements, echeances, photos].every((l) => sansDoublon(l.map((x) => x.id))) ||
-    !sansDoublon(attendues) || attendues.length !== photos.length ||
+    !sansDoublon(attendues) || attendues.length + photosVoitures !== photos.length ||
     !attendues.every((id) => presentes.has(id))
   ) throw incorrecte;
 
@@ -177,7 +180,6 @@ function texteDernierExport() {
     : "Dernier export : " + afficherDate(date);
 }
 
-const compter = (n, mot) => `${n} ${mot}${n > 1 ? "s" : ""}`;
 const resumer = (d) =>
   [compter(d.releves.length, "relevé"), compter(d.interventions.length, "intervention"),
     compter(d.remboursements.length, "remboursement"), compter(d.echeances.length, "échéance"),
@@ -191,10 +193,9 @@ async function ecranSauvegarde() {
 
   const message = el("p", { className: "message" });
   message.setAttribute("role", "status");
-  const dernierExport = el("p", { className: "note" }, texteDernierExport());
+  const dernierExport = el("span", {}, texteDernierExport());
 
-  const exporter = el("button", { type: "button", className: "large" }, "Exporter mes données");
-  exporter.onclick = async () => {
+  const exporter = async () => {
     try {
       if (navigator.canShare?.({ files: [fichier] })) {
         await navigator.share({ files: [fichier] });
@@ -217,8 +218,6 @@ async function ecranSauvegarde() {
   };
 
   const choix = el("input", { type: "file", accept: ".json,application/json", hidden: true });
-  const importer = el("button", { type: "button", className: "large secondaire" }, "Importer une sauvegarde");
-  importer.onclick = () => choix.click();
   choix.onchange = async () => {
     const choisi = choix.files[0];
     if (!choisi) return;
@@ -255,15 +254,16 @@ async function ecranSauvegarde() {
   };
 
   return [
-    el("a", { className: "retour", href: "#" }, "‹ Mes voitures"),
+    barre("#", "Voitures"),
     el("h1", {}, "Sauvegarde"),
-    el("p", {}, `Le carnet contient ${resumer(contenu)}, uniquement sur ce téléphone. Exporte-le après chaque saisie importante et range le fichier ailleurs, par exemple dans iCloud Drive.`),
-    dernierExport,
-    exporter,
-    el("p", { className: "note" }, `Taille du fichier : ${taille} Mo`),
-    el("h2", {}, "Restaurer"),
-    el("p", {}, "L'import remplace tout le carnet. En cas de doute, exporte d'abord les données actuelles."),
-    importer,
+    titreGroupe("Exporter"),
+    groupe(
+      ligne({ gauche: tuile("sauvegarde"), titre: dernierExport, detail: `Fichier de ${taille} Mo` }),
+      ligneAction("partager", "Exporter mes données", exporter)),
+    remarque(`Le carnet contient ${resumer(contenu)}, uniquement sur ce téléphone. Exporte-le après chaque saisie importante et range le fichier ailleurs, par exemple dans iCloud Drive.`),
+    titreGroupe("Restaurer"),
+    groupe(ligneAction("restaurer", "Importer une sauvegarde", () => choix.click())),
+    remarque("L'import remplace tout le carnet. En cas de doute, exporte d'abord les données actuelles."),
     choix,
     message,
   ];

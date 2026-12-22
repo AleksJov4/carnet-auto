@@ -2,6 +2,7 @@
 
 // Compromis entre la lisibilité des petites lignes et le poids des sauvegardes.
 const COTE_PHOTO_MAX = 3200; // pixels
+const COTE_PHOTO_VOITURE = 1200;
 const QUALITE_PHOTO = 0.85;
 
 const afficherMontant = (centimes) =>
@@ -27,18 +28,23 @@ function textePayeur(i, prenoms) {
   return `${prenoms.moi} (${afficherMontant(paye.moi)}) et ${prenoms.autre} (${afficherMontant(paye.autre)})`;
 }
 
+const PICTO_CATEGORIE = {
+  "Entretien": "goutte", "Réparation": "cle", "Pneus": "pneu",
+  "Assurance": "bouclier", "Consommables": "paquet", "Autre": "points",
+};
+
 const titreIntervention = (i) => i.libelle || i.categorie;
 
 // --- Photos ---
 
 // Réduit la photo : l'originale d'un iPhone pèse plusieurs Mo.
-async function compresserPhoto(fichier) {
+async function compresserPhoto(fichier, coteMax = COTE_PHOTO_MAX) {
   const adresse = URL.createObjectURL(fichier);
   try {
     const image = new Image();
     image.src = adresse;
     await image.decode();
-    const echelle = Math.min(1, COTE_PHOTO_MAX / Math.max(image.naturalWidth, image.naturalHeight));
+    const echelle = Math.min(1, coteMax / Math.max(image.naturalWidth, image.naturalHeight));
     const toile = document.createElement("canvas");
     toile.width = Math.max(1, Math.round(image.naturalWidth * echelle));
     toile.height = Math.max(1, Math.round(image.naturalHeight * echelle));
@@ -62,21 +68,36 @@ function imagePhoto(photo, description) {
   return image;
 }
 
-// --- Liste (dans l'écran d'une voiture) ---
+// --- Onglet « Dépenses » : interventions et remboursements, par année ---
 
-function listeInterventions(voiture, interventions, prenoms) {
-  if (!interventions.length) return el("p", { className: "note" }, "Aucune intervention pour l'instant.");
-  return el("ul", { className: "liste" }, ...interventions.map((i) => {
-    const details = [afficherDate(i.date)];
-    if (i.km !== null) details.push(afficherKm(i.km));
-    if (voiture.partagee) details.push("payé par " + textePayeur(i, prenoms));
-    if (i.photos.length) details.push(compter(i.photos.length, "photo"));
-    return el("li", {},
-      el("a", { className: "intervention", href: `#${voiture.id}/voir/${i.id}` },
-        el("strong", {}, titreIntervention(i)),
-        el("strong", { className: "montant" }, afficherMontant(i.centimes)),
-        el("span", { className: "note" }, details.join(" · "))));
-  }));
+function ligneIntervention(voiture, i, prenoms) {
+  const details = [afficherDate(i.date).slice(0, 5)];
+  if (voiture.partagee) details.push(i.payeur === "deux" ? "à deux" : prenoms[i.payeur]);
+  if (i.km !== null) details.push(afficherKm(i.km));
+  if (i.photos.length) details.push(compter(i.photos.length, "photo"));
+  return ligne({
+    gauche: tuile(PICTO_CATEGORIE[i.categorie]),
+    titre: titreIntervention(i),
+    detail: details.join(" · "),
+    droite: el("span", { className: "montant" }, afficherMontant(i.centimes)),
+    href: `#${voiture.id}/voir/${i.id}`,
+  });
+}
+
+async function ongletDepenses(voiture) {
+  const prenoms = await lirePrenoms();
+  const elements = [
+    ...(await lireInterventions(voiture.id)).map((i) => [i, ligneIntervention]),
+    ...(await lireRemboursements(voiture.id)).map((r) => [r, ligneRemboursement]),
+  ].sort(([a], [b]) => parDate(a, b));
+  if (!elements.length) return [el("p", { className: "vide" }, "Aucune dépense pour l'instant.")];
+
+  const annees = [...new Set(elements.map(([x]) => x.date.slice(0, 4)))];
+  return annees.flatMap((annee) => [
+    titreGroupe(annee),
+    groupe(...elements.filter(([x]) => x.date.startsWith(annee))
+      .map(([x, enLigne]) => enLigne(voiture, x, prenoms))),
+  ]);
 }
 
 // --- Détail ---
@@ -94,97 +115,71 @@ async function ecranIntervention(voiture, id) {
   ];
   if (voiture.partagee) lignes.push(["Payé par", textePayeur(i, prenoms)]);
 
-  const supprimer = el("button", { type: "button", className: "large secondaire danger" }, "Supprimer");
-  supprimer.onclick = async () => {
-    if (!confirm(`Supprimer « ${titreIntervention(i)} » et ses photos ?`)) return;
-    try {
-      await supprimerIntervention(i);
-      location.replace("#" + voiture.id);
-    } catch (erreur) {
-      console.error(erreur);
-      alert("La suppression a échoué. Réessaie.");
-    }
-  };
-
-  return [
-    el("a", { className: "retour", href: "#" + voiture.id }, "‹ " + voiture.nom),
-    el("h1", {}, titreIntervention(i)),
-    el("dl", { className: "liste" }, ...lignes.map(([nom, valeur]) =>
-      el("div", {}, el("dt", {}, nom), el("dd", {}, valeur)))),
-    ...(photos.length ? [el("h2", {}, "Facture")] : []),
-    ...photos.map((p, n) => {
+  return ecranDetail({
+    voiture,
+    retour: "#" + voiture.id,
+    titre: titreIntervention(i),
+    lignes,
+    suite: photos.length ? [titreGroupe("Facture"), ...photos.map((p, n) => {
       const image = imagePhoto(p, `Photo ${n + 1} de la facture`);
       image.className = "facture";
       return image;
-    }),
-    el("div", { className: "boutons espace" },
-      supprimer,
-      el("a", { className: "bouton", href: `#${voiture.id}/modifier/${i.id}` }, "Modifier")),
-  ];
+    })] : [],
+    modifier: `#${voiture.id}/modifier/${i.id}`,
+    question: `Supprimer « ${titreIntervention(i)} » et ses photos ?`,
+    supprimer: () => supprimerIntervention(i),
+  });
 }
 
 // --- Saisie ---
-
-function champ(nom, controle, aide) {
-  const etiquette = el("label", {}, nom, controle);
-  if (aide) etiquette.append(el("span", { className: "note" }, aide));
-  return etiquette;
-}
 
 async function ecranSaisieIntervention(voiture, id) {
   const ancienne = id ? await lireIntervention(id) : null;
   if (id && !ancienne) return ecranVoiture(voiture);
   const prenoms = await lirePrenoms();
   let photos = ancienne ? await lirePhotos(ancienne.photos) : [];
-  const retour = ancienne ? `#${voiture.id}/voir/${id}` : "#" + voiture.id;
 
-  const categorie = el("select", {}, ...CATEGORIES.map((c) => el("option", { value: c }, c)));
-  const libelle = el("input", { maxLength: 100, autocomplete: "off", placeholder: "ex. Vidange et filtre à huile" });
-  const montant = el("input", { inputMode: "decimal", autocomplete: "off", placeholder: "ex. 149,90" });
-  const date = el("input", { type: "date", max: aujourdhui(), value: ancienne?.date ?? aujourdhui() });
-  const km = el("input", { inputMode: "numeric", autocomplete: "off", placeholder: "ex. 185 000" });
-  if (ancienne) {
-    categorie.value = ancienne.categorie;
-    libelle.value = ancienne.libelle;
-    montant.value = (ancienne.centimes / 100).toFixed(2).replace(".", ",");
-    km.value = ancienne.km ?? "";
-  }
+  const enEuros = (centimes) => (centimes / 100).toFixed(2).replace(".", ",");
+  const montant = el("input", { id: "montant", inputMode: "decimal", autocomplete: "off", placeholder: "0,00", value: ancienne ? enEuros(ancienne.centimes) : "" });
+  const libelle = el("input", { id: "libelle", maxLength: 100, autocomplete: "off", placeholder: "facultatif", value: ancienne?.libelle ?? "" });
+  const date = el("input", { id: "date", type: "date", max: aujourdhui(), value: ancienne?.date ?? aujourdhui() });
+  const km = el("input", { id: "km", inputMode: "numeric", autocomplete: "off", placeholder: "facultatif", value: ancienne?.km ?? "" });
 
-  // Aucun payeur choisi d'avance : une erreur ici fausserait le solde.
-  const payeurs = ["moi", "autre", "deux"].map((p) =>
-    el("input", { type: "radio", name: "payeur", value: p, checked: ancienne?.payeur === p }));
-  const payeurChoisi = () => payeurs.find((p) => p.checked)?.value;
+  const categories = CATEGORIES.map((c) =>
+    el("input", { type: "radio", name: "categorie", value: c, checked: c === (ancienne?.categorie ?? CATEGORIES[0]) }));
+  const grille = el("div", { className: "categories" }, ...categories.map((c) =>
+    el("label", {}, c, el("span", {}, picto(PICTO_CATEGORIE[c.value], 24), c.value))));
+  grille.setAttribute("role", "radiogroup");
+  grille.setAttribute("aria-label", "Catégorie");
 
   // Facture payée à deux : on saisit ma part, celle de l'autre s'en déduit.
-  const maPart = el("input", { inputMode: "decimal", autocomplete: "off", placeholder: "ex. 300" });
-  if (ancienne?.payeur === "deux") {
-    maPart.value = (ancienne.centimesMoi / 100).toFixed(2).replace(".", ",");
-  }
-  const resteAutre = el("p", { className: "note" });
+  const maPart = el("input", { id: "ma-part", inputMode: "decimal", autocomplete: "off", placeholder: "0,00", value: ancienne?.payeur === "deux" ? enEuros(ancienne.centimesMoi) : "" });
+  const resteAutre = remarque("");
   resteAutre.setAttribute("role", "status");
-  const blocDeux = el("div", {}, champ(`Montant payé par ${prenoms.moi}`, maPart), resteAutre);
+  const blocDeux = el("div", { className: "a-deux" }, groupe(ligneChamp(`Payé par ${prenoms.moi}, en €`, maPart)), resteAutre);
 
   const partValide = (part, total) => part !== null && total !== null && part > 0 && part < total;
   function afficherParts() {
-    blocDeux.hidden = payeurChoisi() !== "deux";
+    blocDeux.hidden = payeur.valeur() !== "deux";
     const total = lireMontant(montant.value);
     const part = lireMontant(maPart.value);
     resteAutre.textContent = partValide(part, total)
       ? `${prenoms.autre} a payé le reste : ${afficherMontant(total - part)}.`
       : `Le reste sera compté comme payé par ${prenoms.autre}.`;
   }
-  for (const c of [...payeurs, montant, maPart]) c.addEventListener("input", afficherParts);
+  // Aucun payeur choisi d'avance : une erreur ici fausserait le solde.
+  const payeur = segments("payeur",
+    [["moi", prenoms.moi], ["autre", prenoms.autre], ["deux", "Les deux"]], ancienne?.payeur, afficherParts);
+  payeur.bloc.setAttribute("aria-label", "Payé par");
+  montant.oninput = maPart.oninput = afficherParts;
   afficherParts();
-
-  const erreur = el("p", { className: "erreur" });
-  erreur.setAttribute("role", "alert");
-  const enregistrer = el("button", { type: "submit" }, "Enregistrer");
 
   // Photos
   const apercus = el("div", { className: "apercus" });
   function afficherApercus() {
+    apercus.hidden = !photos.length;
     apercus.replaceChildren(...photos.map((p, n) => {
-      const retirer = el("button", { type: "button", className: "supprimer" }, "Retirer");
+      const retirer = el("button", { type: "button", className: "lien danger" }, "Retirer");
       retirer.setAttribute("aria-label", `Retirer la photo ${n + 1}`);
       retirer.onclick = () => { photos = photos.filter((x) => x !== p); afficherApercus(); };
       return el("div", {}, imagePhoto(p, `Photo ${n + 1} de la facture`), retirer);
@@ -193,15 +188,15 @@ async function ecranSaisieIntervention(voiture, id) {
   afficherApercus();
 
   const choixPhotos = el("input", { type: "file", accept: "image/*", multiple: true, hidden: true });
-  const ajouterPhotos = el("button", { type: "button", className: "large secondaire" }, "Ajouter une photo de facture");
-  ajouterPhotos.onclick = () => choixPhotos.click();
+  const texteAjout = el("span", {}, "Ajouter une photo de facture");
+  const ajouterPhotos = ligneAction("photo", texteAjout, () => choixPhotos.click());
   choixPhotos.onchange = async () => {
     const fichiers = [...choixPhotos.files];
     choixPhotos.value = "";
     if (!fichiers.length) return;
-    erreur.textContent = "";
-    enregistrer.disabled = ajouterPhotos.disabled = true;
-    ajouterPhotos.textContent = "Préparation de la photo…";
+    saisie.erreur.textContent = "";
+    saisie.bouton.disabled = ajouterPhotos.disabled = true;
+    texteAjout.textContent = "Préparation de la photo…";
     let echecs = 0;
     for (const fichier of fichiers) {
       try {
@@ -211,64 +206,60 @@ async function ecranSaisieIntervention(voiture, id) {
         echecs++;
       }
     }
-    if (echecs) erreur.textContent = `${compter(echecs, "photo")} illisible${echecs > 1 ? "s" : ""}. Essaie avec une capture d'écran.`;
+    if (echecs) saisie.erreur.textContent = `${compter(echecs, "photo")} illisible${echecs > 1 ? "s" : ""}. Essaie avec une capture d'écran.`;
     afficherApercus();
-    ajouterPhotos.textContent = "Ajouter une photo de facture";
-    enregistrer.disabled = ajouterPhotos.disabled = false;
+    texteAjout.textContent = "Ajouter une photo de facture";
+    saisie.bouton.disabled = ajouterPhotos.disabled = false;
   };
 
-  const formulaire = el("form", { noValidate: true },
-    champ("Catégorie", categorie),
-    champ("Description (facultatif)", libelle),
-    champ("Montant en euros", montant),
-    ...(voiture.partagee ? [
-      el("fieldset", {}, el("legend", {}, "Payé par"),
-        ...payeurs.map((p) => el("label", { className: "choix" }, p, prenoms[p.value] ?? "Tous les deux"))),
-      blocDeux,
-      el("p", { className: "note" }, "Tout ce que tu notes ici est partagé à 50/50. N'y mets pas l'essence."),
-    ] : []),
-    champ("Date", date),
-    champ("Kilométrage", km, "Laisse vide si ça n'a pas de sens, par exemple pour l'assurance."),
-    el("h2", {}, "Facture"),
-    apercus, ajouterPhotos, choixPhotos, erreur,
-    el("div", { className: "boutons" },
-      el("a", { className: "bouton secondaire", href: retour }, "Annuler"), enregistrer));
+  const kilometres = () => (km.value.trim() === "" ? null : lireKm(km.value));
 
-  formulaire.onsubmit = async (evenement) => {
-    evenement.preventDefault();
-    if (enregistrer.disabled) return; // évite un doublon si on touche deux fois
-
-    const centimes = lireMontant(montant.value);
-    const kilometres = km.value.trim() === "" ? null : lireKm(km.value);
-    const payeur = voiture.partagee ? payeurChoisi() : "moi";
-    const centimesMoi = payeur === "deux" ? lireMontant(maPart.value) : null;
-    const probleme =
-      centimes === null ? "Entre un montant en euros, par exemple 149,90."
-      : !payeur ? "Choisis qui a payé."
-      : payeur === "deux" && !partValide(centimesMoi, centimes)
-        ? `Le montant payé par ${prenoms.moi} doit être entre 0 et le total de la facture.`
-      : !date.value || date.value > aujourdhui() ? "Choisis une date qui n'est pas dans le futur."
-      : km.value.trim() !== "" && kilometres === null ? "Entre un nombre entier de kilomètres, par exemple 185000."
-      : "";
-    erreur.textContent = probleme;
-    if (probleme) return;
-
-    enregistrer.disabled = true;
-    try {
-      if (kilometres !== null) {
-        const autres = (await lireKilometrages(voiture.id)).filter((x) => x.id !== id);
-        if (!confirmerKm(autres, date.value, kilometres)) return;
+  const saisie = ecranSaisie({
+    voiture,
+    titre: ancienne ? "Modifier" : "Dépense",
+    retour: ancienne ? `#${voiture.id}/voir/${id}` : "#" + voiture.id,
+    contenu: [
+      el("label", { className: "grand-montant" },
+        el("span", { className: "detail" }, "Montant"), el("span", {}, montant, "€")),
+      grille,
+      ...(voiture.partagee ? [
+        titreGroupe("Payé par"), payeur.bloc, blocDeux,
+        remarque("Partagé à 50/50, sauf l'essence : ne la note pas ici."),
+      ] : []),
+      titreGroupe("Détails"),
+      groupe(ligneChamp("Description", libelle), ligneChamp("Date", date), ligneChamp("Kilométrage", km)),
+      titreGroupe("Facture"),
+      apercus,
+      groupe(ajouterPhotos),
+      choixPhotos,
+    ],
+    verifier() {
+      const centimes = lireMontant(montant.value);
+      if (centimes === null) return "Entre un montant en euros, par exemple 149,90.";
+      if (voiture.partagee && !payeur.valeur()) return "Choisis qui a payé.";
+      if (voiture.partagee && payeur.valeur() === "deux" && !partValide(lireMontant(maPart.value), centimes)) {
+        return `Le montant payé par ${prenoms.moi} doit être entre 0 et le total de la facture.`;
       }
+      if (!date.value || date.value > aujourdhui()) return "Choisis une date qui n'est pas dans le futur.";
+      if (km.value.trim() !== "" && kilometres() === null) return "Entre un nombre entier de kilomètres, par exemple 185000.";
+      return "";
+    },
+    async enregistrer() {
+      if (kilometres() !== null) {
+        const autres = (await lireKilometrages(voiture.id)).filter((x) => x.id !== id);
+        if (!confirmerKm(autres, date.value, kilometres())) return false;
+      }
+      const qui = voiture.partagee ? payeur.valeur() : "moi";
       const intervention = {
         id: id ?? crypto.randomUUID(),
         voitureId: voiture.id,
         date: date.value,
-        km: kilometres,
-        categorie: categorie.value,
+        km: kilometres(),
+        categorie: categories.find((c) => c.checked).value,
         libelle: libelle.value.trim(),
-        centimes,
-        payeur,
-        ...(payeur === "deux" ? { centimesMoi } : {}),
+        centimes: lireMontant(montant.value),
+        payeur: qui,
+        ...(qui === "deux" ? { centimesMoi: lireMontant(maPart.value) } : {}),
         photos: photos.map((p) => p.id),
       };
       const anciennes = ancienne?.photos ?? [];
@@ -277,50 +268,65 @@ async function ecranSaisieIntervention(voiture, id) {
         photos.filter((p) => !anciennes.includes(p.id)),
         anciennes.filter((p) => !intervention.photos.includes(p))
       );
-      location.replace(retour);
-    } catch (e) {
-      console.error(e);
-      erreur.textContent = e?.name === "QuotaExceededError"
-        ? "Plus assez de place sur l'iPhone. Rien n'a été enregistré."
-        : "L'enregistrement a échoué. Réessaie.";
-    } finally {
-      enregistrer.disabled = false;
-    }
-  };
-
-  return [
-    el("a", { className: "retour", href: retour }, "‹ Annuler"),
-    el("h1", {}, ancienne ? "Modifier l'intervention" : "Nouvelle intervention"),
-    formulaire,
-  ];
+    },
+  });
+  return saisie.ecran;
 }
 
-// --- Prénoms ---
+// --- Réglages d'une voiture : photo, et prénoms si elle est partagée ---
 
-async function ecranPrenoms(voiture) {
+async function ecranReglages(voiture) {
+  let photo = await lirePhotoVoiture(voiture.id);
   const actuels = await operation("readonly", (m) => m("reglages").get("prenoms"));
-  const moi = el("input", { maxLength: 30, autocomplete: "off", value: actuels?.moi ?? "" });
-  const autre = el("input", { maxLength: 30, autocomplete: "off", value: actuels?.autre ?? "" });
-  const erreur = el("p", { className: "erreur" });
-  const formulaire = el("form", { noValidate: true },
-    champ("Ton prénom", moi),
-    champ("Prénom de l'autre propriétaire", autre),
-    erreur,
-    el("button", { type: "submit", className: "large" }, "Enregistrer"));
-  formulaire.onsubmit = async (evenement) => {
-    evenement.preventDefault();
+  const prenom = (id) => el("input", { id, maxLength: 30, autocomplete: "off", placeholder: "Prénom", value: actuels?.[id] ?? "" });
+  const [moi, autre] = [prenom("moi"), prenom("autre")];
+
+  const apercu = el("div", { className: "groupe apercu-voiture" });
+  const texteChoix = el("span", {});
+  const choix = el("input", { type: "file", accept: "image/*", hidden: true });
+  const choisir = ligneAction("photo", texteChoix, () => choix.click());
+  const retirer = ligneAction("corbeille", "Retirer la photo", () => { photo = null; afficherApercu(); }, true);
+  function afficherApercu() {
+    apercu.replaceChildren(vignette(voiture, photo));
+    texteChoix.textContent = photo ? "Changer de photo" : "Choisir une photo";
+    retirer.hidden = !photo;
+  }
+  afficherApercu();
+  choix.onchange = async () => {
+    const [fichier] = choix.files;
+    choix.value = "";
+    if (!fichier) return;
+    saisie.erreur.textContent = "";
+    saisie.bouton.disabled = choisir.disabled = true;
     try {
-      await enregistrerPrenoms(moi.value.trim(), autre.value.trim());
-      location.replace("#" + voiture.id);
+      photo = await compresserPhoto(fichier, COTE_PHOTO_VOITURE);
     } catch (e) {
       console.error(e);
-      erreur.textContent = "L'enregistrement a échoué. Réessaie.";
+      saisie.erreur.textContent = "Photo illisible. Essaie avec une capture d'écran.";
     }
+    afficherApercu();
+    saisie.bouton.disabled = choisir.disabled = false;
   };
-  return [
-    el("a", { className: "retour", href: "#" + voiture.id }, "‹ " + voiture.nom),
-    el("h1", {}, "Prénoms"),
-    el("p", {}, "Ils servent à indiquer qui a payé. Ils restent sur ce téléphone et dans tes sauvegardes."),
-    formulaire,
-  ];
+
+  const saisie = ecranSaisie({
+    voiture,
+    titre: "Réglages",
+    retour: "#" + voiture.id,
+    contenu: [
+      titreGroupe("Photo de la voiture"),
+      apercu,
+      groupe(choisir, retirer),
+      choix,
+      remarque("Elle reste sur ce téléphone et dans tes sauvegardes. Elle n'est pas publiée avec l'app."),
+      ...(voiture.partagee ? [
+        titreGroupe("Propriétaires"),
+        groupe(ligneChamp("Toi", moi), ligneChamp("L'autre", autre)),
+        remarque("Ces prénoms indiquent qui a payé. Eux aussi restent sur ce téléphone et dans tes sauvegardes."),
+      ] : []),
+    ],
+    verifier: () => "",
+    enregistrer: () => enregistrerReglages(voiture.id, photo?.octets ?? null,
+      voiture.partagee ? { moi: moi.value.trim(), autre: autre.value.trim() } : null),
+  });
+  return saisie.ecran;
 }

@@ -3,7 +3,7 @@
 
 const CACHE = "carnet-entretien-fichiers";
 const FICHIERS = [
-  "./", "index.html", "style.css", "donnees.js",
+  "./", "index.html", "style.css", "donnees.js", "pictos.js", "interface.js",
   "sauvegarde.js", "interventions.js", "solde.js", "echeances.js", "app.js",
   "manifest.webmanifest", "icone-180.png", "icone-192.png", "icone-512.png",
 ];

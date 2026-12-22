@@ -2,8 +2,8 @@
 // Rien n'est envoyé sur Internet.
 
 const VOITURES = [
-  { id: "gta", nom: "Alfa 147 GTA", note: "Frais partagés à 50/50", partagee: true },
-  { id: "golf", nom: "Golf 7", note: "", partagee: false },
+  { id: "gta", nom: "Alfa 147 GTA", pastille: "GTA", partagee: true },
+  { id: "golf", nom: "Golf 7", pastille: "Golf", partagee: false },
 ];
 
 const CATEGORIES = ["Entretien", "Réparation", "Pneus", "Assurance", "Consommables", "Autre"];
@@ -80,6 +80,8 @@ async function lireReleves(voitureId) {
 const ajouterReleve = (voitureId, date, km) =>
   ecrire((m) => m("releves").add({ id: crypto.randomUUID(), voitureId, date, km }));
 
+const lireReleve = (id) => operation("readonly", (m) => m("releves").get(id));
+
 const supprimerReleve = (id) => ecrire((m) => m("releves").delete(id));
 
 // Tous les kilométrages connus : relevés, et interventions qui en ont un.
@@ -122,12 +124,22 @@ function supprimerIntervention(intervention) {
   });
 }
 
+// --- Photo de chaque voiture ---
+// Rangée avec les photos de factures, sous un identifiant fixe.
+
+const idPhotoVoiture = (voitureId) => "voiture-" + voitureId;
+
+const lirePhotoVoiture = (voitureId) =>
+  operation("readonly", (m) => m("photos").get(idPhotoVoiture(voitureId)));
+
 // --- Remboursements entre copropriétaires ---
 // { id, voitureId, date, centimes, de: "moi" ou "autre" }
 
 async function lireRemboursements(voitureId) {
   return (await lireTout("remboursements")).filter((r) => r.voitureId === voitureId).sort(parDate);
 }
+
+const lireRemboursement = (id) => operation("readonly", (m) => m("remboursements").get(id));
 
 const ajouterRemboursement = (remboursement) =>
   ecrire((m) => m("remboursements").add({ id: crypto.randomUUID(), ...remboursement }));
@@ -158,5 +170,12 @@ async function lirePrenoms() {
   };
 }
 
-const enregistrerPrenoms = (moi, autre) =>
-  ecrire((m) => m("reglages").put({ id: "prenoms", moi, autre }));
+// Réglages d'une voiture. `octets` vaut null sans photo ; `prenoms` vaut null
+// si la voiture n'est pas partagée.
+const enregistrerReglages = (voitureId, octets, prenoms) =>
+  ecrire((m) => {
+    const id = idPhotoVoiture(voitureId);
+    if (octets) m("photos").put({ id, octets });
+    else m("photos").delete(id);
+    if (prenoms) m("reglages").put({ id: "prenoms", ...prenoms });
+  });
