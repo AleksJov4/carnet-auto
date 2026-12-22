@@ -155,9 +155,10 @@ function ecranDetail({ voiture, retour, titre, lignes, suite = [], modifier, que
     el("h1", {}, titre),
     el("dl", { className: "groupe" }, ...lignes.map(([nom, valeur]) =>
       el("div", { className: "ligne" }, el("dt", {}, nom), el("dd", {}, valeur)))),
-    ...suite,
+    // Avant les photos : toujours à portée, quelle que soit leur longueur.
     el("div", { className: "groupe a-part" },
       ...(modifier ? [ligneAction("modifier", "Modifier", modifier)] : []),
       ligneAction("corbeille", "Supprimer", effacer, true)),
+    ...suite,
   ];
 }

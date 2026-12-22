@@ -68,6 +68,19 @@ function imagePhoto(photo, description) {
   return image;
 }
 
+// Attend que l'image soit chargée et fixe ses proportions. Sinon la page
+// s'allonge après son affichage, et l'iPhone peut refuser de défiler jusqu'en bas.
+async function imagePrete(photo, description) {
+  const image = imagePhoto(photo, description);
+  await new Promise((fini) => {
+    image.addEventListener("load", fini);
+    image.addEventListener("error", fini);
+  });
+  image.width = image.naturalWidth;
+  image.height = image.naturalHeight;
+  return image;
+}
+
 // --- Onglet « Dépenses » : interventions et remboursements, par année ---
 
 function ligneIntervention(voiture, i, prenoms) {
@@ -106,6 +119,8 @@ async function ecranIntervention(voiture, id) {
   const i = await lireIntervention(id);
   if (!i) return ecranVoiture(voiture);
   const [photos, prenoms] = [await lirePhotos(i.photos), await lirePrenoms()];
+  const images = await Promise.all(photos.map((p, n) => imagePrete(p, `Photo ${n + 1} de la facture`)));
+  for (const image of images) image.className = "facture";
 
   const lignes = [
     ["Montant", afficherMontant(i.centimes)],
@@ -120,11 +135,7 @@ async function ecranIntervention(voiture, id) {
     retour: "#" + voiture.id,
     titre: titreIntervention(i),
     lignes,
-    suite: photos.length ? [titreGroupe("Facture"), ...photos.map((p, n) => {
-      const image = imagePhoto(p, `Photo ${n + 1} de la facture`);
-      image.className = "facture";
-      return image;
-    })] : [],
+    suite: images.length ? [titreGroupe("Facture"), ...images] : [],
     modifier: `#${voiture.id}/modifier/${i.id}`,
     question: `Supprimer « ${titreIntervention(i)} » et ses photos ?`,
     supprimer: () => supprimerIntervention(i),

@@ -1,6 +1,6 @@
 // Navigation, accueil, fiche d'une voiture et relevés de kilométrage.
 
-const VERSION = "Étape 8";
+const VERSION = "Étape 9";
 const ecran = document.getElementById("ecran");
 const feuille = document.getElementById("feuille");
 
